@@ -1,6 +1,7 @@
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from app.extract.bulletin import BulletinFormatError, EXPECTED_COLUMNS, extract_bulletin_table
@@ -23,7 +24,10 @@ def test_extract_standard_bulletin():
 
 
 def test_extract_anomalous_bulletin_raises():
-    with pytest.raises(BulletinFormatError, match="expected 10"):
+    """ibd250123.pdf shipped a genuinely different 14-column format on every
+    page, so there is no cleanly-extracted page to learn column anchors from
+    and the whole document must stay flagged."""
+    with pytest.raises(BulletinFormatError, match="no cleanly-extracted page"):
         extract_bulletin_table(str(FILESBB / "ibd250123.pdf"), business_date=date(2023, 1, 25))
 
 
@@ -85,11 +89,76 @@ def test_to_number_flags_merged_cell_instead_of_crashing():
         _to_number("41753353 102", "some.pdf")
 
 
-def test_extract_flags_genuinely_merged_row():
-    """ibd060217.pdf: WATTS' Monto/Mayor/Menor/Medio values are merged into a
-    single cell by PyMuPDF's column clustering -- unrecoverable, must raise."""
-    with pytest.raises(BulletinFormatError, match="WATTS"):
-        extract_bulletin_table(str(FILESBB / "ibd060217.pdf"), business_date=date(2017, 2, 6))
+def test_extract_rescues_merged_row_via_column_anchors():
+    """ibd060217.pdf: on the sparse last page, PyMuPDF's column clustering
+    merges WATTS' Monto/Mayor/Menor/Medio values into a single cell. The
+    anchor-based rescue must rebuild the row from the page's words, matching
+    the values printed in the PDF."""
+    df = extract_bulletin_table(str(FILESBB / "ibd060217.pdf"), business_date=date(2017, 2, 6))
+    watts = df[df["Nemo"] == "WATTS"].iloc[0]
+    assert watts["Volumen"] == 1100549
+    assert watts["Monto"] == pytest.approx(1246878432)
+    assert watts["Mayor"] == pytest.approx(1133.100)
+    assert watts["Menor"] == pytest.approx(1132.700)
+    assert watts["Medio"] == pytest.approx(1132.823)
+    assert watts["Cierre"] == pytest.approx(1132.700)
+    assert watts["Cond"] == "T"
+    assert watts["Var"] == pytest.approx(2.76)
+
+
+def test_extract_rescues_sparse_last_page_with_collapsed_columns():
+    """ibd220420.pdf: the last page holds only two tickers, so the text
+    strategy collapses the layout to 6 columns. Rescue must realign them --
+    WATTS traded 513 shares for 486.955 CLP with only a Cierre price."""
+    df = extract_bulletin_table(str(FILESBB / "ibd220420.pdf"), business_date=date(2020, 4, 22))
+    watts = df[df["Nemo"] == "WATTS"].iloc[0]
+    assert watts["Volumen"] == 513
+    assert watts["Monto"] == pytest.approx(486955)
+    assert pd.isna(watts["Mayor"]) and pd.isna(watts["Menor"]) and pd.isna(watts["Medio"])
+    assert watts["Cierre"] == pytest.approx(950.0)
+
+
+def test_extract_rescues_wide_value_crossing_reference_columns():
+    """ibd010322.pdf: SQM-B's 18.991.134.592 Monto on the sparse last page is
+    wider than any value on the reference pages, which defeats boundary-based
+    re-extraction (its leading digit crosses into the Volumen column). The
+    word-anchor rescue must keep the value whole."""
+    df = extract_bulletin_table(str(FILESBB / "ibd010322.pdf"), business_date=date(2022, 3, 1))
+    sqm = df[df["Nemo"] == "SQM-B"].iloc[0]
+    assert sqm["Special"] == "(I)"
+    assert sqm["Volumen"] == 368082
+    assert sqm["Monto"] == pytest.approx(18991134592)
+    assert sqm["Cierre"] == pytest.approx(51000.0)
+
+
+def test_extract_no_trades_day_returns_empty_dataframe():
+    """ibd301225.pdf (the 30-Dec-2025 half session): the bulletin prints
+    'SIN MOVIMIENTO' in place of the table body -- a valid empty day, not a
+    format anomaly to flag."""
+    df = extract_bulletin_table(str(FILESBB / "ibd301225.pdf"), business_date=date(2025, 12, 30))
+    assert df.empty
+    assert list(df.columns) == ["Fecha"] + EXPECTED_COLUMNS
+
+
+def test_extract_truncated_pdf_raises(tmp_path):
+    """Truncated downloads are 'repaired' by PyMuPDF into 0-page documents
+    instead of failing to open -- must flag as corrupt, not 'header missing'."""
+    valid = fitz_bytes_of_blank_pdf()
+    truncated_pdf = tmp_path / "truncated.pdf"
+    truncated_pdf.write_bytes(valid[: len(valid) // 2])
+
+    with pytest.raises(BulletinFormatError, match="truncated"):
+        extract_bulletin_table(str(truncated_pdf), business_date=date(2025, 9, 17))
+
+
+def fitz_bytes_of_blank_pdf() -> bytes:
+    import fitz
+
+    doc = fitz.open()
+    doc.new_page()
+    data = doc.tobytes()
+    doc.close()
+    return data
 
 
 def test_extract_missing_header_raises(tmp_path):

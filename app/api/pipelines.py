@@ -32,3 +32,9 @@ def trigger_daily():
 def trigger_backfill():
     job_id = submit_job(JobType.backfill_filesbb)
     return JobCreated(job_id=job_id)
+
+
+@router.post("/pipelines/load_dividendos", response_model=JobCreated, status_code=status.HTTP_202_ACCEPTED)
+def trigger_load_dividendos():
+    job_id = submit_job(JobType.load_dividendos)
+    return JobCreated(job_id=job_id)

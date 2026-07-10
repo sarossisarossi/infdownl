@@ -10,5 +10,14 @@ services:
     volumes:
       - mdhub_pgdata:/var/lib/postgresql/data
 
+  pgweb:
+    image: sosedoff/pgweb
+    ports:
+      - "8081:8081"
+    environment:
+      PGWEB_DATABASE_URL: postgres://mdhub:mdhub@postgres:5432/mdhub?sslmode=disable
+    depends_on:
+      - postgres
+
 volumes:
   mdhub_pgdata:

@@ -10,13 +10,16 @@ takes well under a second, so it doesn't need the async job machinery.
 from collections.abc import Callable
 from datetime import date, datetime
 
+from app.config import get_settings
 from app.db import SessionLocal
 from app.extract.bulletin import BulletinFormatError, extract_bulletin_table
+from app.extract.dividendos import extract_dividendos
 from app.ingest.bolsa import backfill_existing_bulletins, download_bulletin_range
 from app.jobs.registry import register
 from app.jobs.runner import JobContext
 from app.models import Document, DocumentStatus, JobType
 from app.store.bulletin_loader import load_bulletin_dataframe
+from app.store.dividendos_loader import load_corporate_actions_dataframe, load_dividends_dataframe
 
 
 @register(JobType.backfill_filesbb)
@@ -103,5 +106,23 @@ def daily_pipeline(ctx: JobContext) -> None:
         docs = download_bulletin_range(db, today, today)
         ctx.log(f"daily download for {today}: {len(docs)} document(s)")
         _process_pending_documents(db, ctx)
+    finally:
+        db.close()
+
+
+@register(JobType.load_dividendos)
+def load_dividendos(ctx: JobContext) -> None:
+    db = SessionLocal()
+    try:
+        data_dir = get_settings().data_dir / "dividendosbolsa"
+        dividends_df, corp_actions_df = extract_dividendos(data_dir)
+        div_result = load_dividends_dataframe(db, dividends_df)
+        corp_result = load_corporate_actions_dataframe(db, corp_actions_df)
+        ctx.log(
+            f"dividends: {div_result['rows_upserted']} rows ({div_result['manual_review']} manual), "
+            f"corporate actions: {corp_result['rows_upserted']} rows "
+            f"({corp_result['manual_review']} manual_review), "
+            f"{div_result['stocks_created'] + corp_result['stocks_created']} new stock(s) auto-created"
+        )
     finally:
         db.close()
