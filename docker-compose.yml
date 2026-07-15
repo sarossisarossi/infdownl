@@ -9,6 +9,11 @@ services:
       - "5432:5432"
     volumes:
       - mdhub_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mdhub -d mdhub"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
 
   pgweb:
     image: sosedoff/pgweb
@@ -17,7 +22,8 @@ services:
     environment:
       PGWEB_DATABASE_URL: postgres://mdhub:mdhub@postgres:5432/mdhub?sslmode=disable
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
 
 volumes:
   mdhub_pgdata:

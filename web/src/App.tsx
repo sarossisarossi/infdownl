@@ -1,16 +1,18 @@
 import { useState } from 'react'
 import { AnalysisPage } from './pages/AnalysisPage'
+import { DividendsPage } from './pages/DividendsPage'
 import { DocumentsPage } from './pages/DocumentsPage'
 import { JobsPage } from './pages/JobsPage'
 import { RunPage } from './pages/RunPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'run', label: 'Run' },
   { id: 'documents', label: 'Documents' },
   { id: 'jobs', label: 'Jobs' },
   { id: 'analysis', label: 'Analysis' },
+  { id: 'dividends', label: 'Dividends' },
 ]
 
 function App() {
@@ -31,6 +33,7 @@ function App() {
       {tab === 'documents' && <DocumentsPage />}
       {tab === 'jobs' && <JobsPage />}
       {tab === 'analysis' && <AnalysisPage />}
+      {tab === 'dividends' && <DividendsPage />}
     </>
   )
 }
