@@ -1,39 +1,161 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { onBusyChange } from './lib/api'
 import { AnalysisPage } from './pages/AnalysisPage'
 import { DividendsPage } from './pages/DividendsPage'
 import { DocumentsPage } from './pages/DocumentsPage'
+import { EodhdPage } from './pages/EodhdPage'
+import { EodhdDownloadPage } from './pages/EodhdDownloadPage'
+import { EodhdBulkPage } from './pages/EodhdBulkPage'
+import { InvestmentEvolutionPage } from './pages/InvestmentEvolutionPage'
+import { ManualEntryPage } from './pages/ManualEntryPage'
 import { JobsPage } from './pages/JobsPage'
+import { AdjustedPricesPage } from './pages/AdjustedPricesPage'
+import { AliasesPage } from './pages/AliasesPage'
+import { EndDatesPage } from './pages/EndDatesPage'
+import { ReturnsPage } from './pages/ReturnsPage'
+import { PriceOverridesPage } from './pages/PriceOverridesPage'
+import { QualityPage } from './pages/QualityPage'
+import { PricesPage } from './pages/PricesPage'
+import { SafpPage } from './pages/SafpPage'
 import { RunPage } from './pages/RunPage'
+import { StockPage } from './pages/StockPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk'
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'run', label: 'Run' },
-  { id: 'documents', label: 'Documents' },
-  { id: 'jobs', label: 'Jobs' },
-  { id: 'analysis', label: 'Analysis' },
-  { id: 'dividends', label: 'Dividends' },
+// Tres filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD.
+const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
+  {
+    title: 'Dividendos',
+    tabs: [
+      { id: 'run', label: 'Run' },
+      { id: 'documents', label: 'Documents' },
+      { id: 'jobs', label: 'Jobs' },
+      { id: 'analysis', label: 'Analysis' },
+      { id: 'dividends', label: 'Dividends' },
+      { id: 'stocks', label: 'By stock' },
+      { id: 'evolucion_inversion', label: 'Evolución inversión' },
+      { id: 'carga_manual', label: 'Carga manual' },
+    ],
+  },
+  {
+    title: 'Precios',
+    tabs: [
+      { id: 'safp', label: 'Precios SAFP' },
+      { id: 'prices', label: 'Price' },
+      { id: 'prices_adj', label: 'Price + CA' },
+      { id: 'quality', label: 'Calidad precios' },
+      { id: 'price_overrides', label: 'Precios corregidos' },
+      { id: 'aliases', label: 'Renombres' },
+      { id: 'end_dates', label: 'Términos' },
+      { id: 'returns', label: 'Retornos' },
+    ],
+  },
+  {
+    title: 'EODHD',
+    tabs: [
+      { id: 'eodhd', label: 'Listas' },
+      { id: 'eodhd_descarga', label: 'Descarga precios' },
+      { id: 'eodhd_dividendos', label: 'Descarga dividendos' },
+      { id: 'eodhd_bulk', label: 'Descarga bulk (por día)' },
+    ],
+  },
 ]
 
+/** true si hay peticiones al backend en curso hace más de 250 ms (evita parpadeo en respuestas rápidas). */
+function useBusy(): boolean {
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const off = onBusyChange((n) => {
+      clearTimeout(timer)
+      if (n > 0) timer = setTimeout(() => setBusy(true), 250)
+      else setBusy(false)
+    })
+    return () => { off(); clearTimeout(timer) }
+  }, [])
+  useEffect(() => {
+    document.body.classList.toggle('busy', busy)
+  }, [busy])
+  return busy
+}
+
 function App() {
+  const busy = useBusy()
   const [tab, setTab] = useState<Tab>('run')
+  const [focusNemo, setFocusNemo] = useState<string | undefined>()
 
   return (
     <>
       <h1>mdhub</h1>
+      {busy && <div className="busy-indicator" title="Esperando respuesta del servidor"><span className="spinner" /> cargando…</div>}
       <nav className="tabs">
-        {TABS.map((t) => (
-          <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
-            {t.label}
-          </button>
+        {TAB_ROWS.map((row) => (
+          <div key={row.title} className="tab-row">
+            <span className="tab-row-title">{row.title}</span>
+            {row.tabs.map((t) => (
+              <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setTab(t.id)}>
+                {t.label}
+              </button>
+            ))}
+          </div>
         ))}
       </nav>
 
       {tab === 'run' && <RunPage />}
+      {tab === 'eodhd' && <EodhdPage />}
+      {tab === 'eodhd_descarga' && <EodhdDownloadPage key="eod" kind="eod" />}
+      {tab === 'eodhd_dividendos' && <EodhdDownloadPage key="div" kind="div" />}
+      {tab === 'eodhd_bulk' && <EodhdBulkPage />}
       {tab === 'documents' && <DocumentsPage />}
       {tab === 'jobs' && <JobsPage />}
       {tab === 'analysis' && <AnalysisPage />}
       {tab === 'dividends' && <DividendsPage />}
+      {tab === 'stocks' && <StockPage />}
+      {tab === 'evolucion_inversion' && <InvestmentEvolutionPage />}
+      {tab === 'carga_manual' && <ManualEntryPage />}
+      {tab === 'safp' && <SafpPage />}
+      {tab === 'prices' && <PricesPage />}
+      {tab === 'prices_adj' && <AdjustedPricesPage key={focusNemo} nemo={focusNemo} />}
+      {tab === 'quality' && (
+        <QualityPage
+          onOpen={(n) => {
+            setFocusNemo(n)
+            setTab('prices_adj')
+          }}
+        />
+      )}
+      {tab === 'aliases' && (
+        <AliasesPage
+          onOpen={(n) => {
+            setFocusNemo(n)
+            setTab('prices_adj')
+          }}
+        />
+      )}
+      {tab === 'price_overrides' && (
+        <PriceOverridesPage
+          onOpen={(n) => {
+            setFocusNemo(n)
+            setTab('prices_adj')
+          }}
+        />
+      )}
+      {tab === 'returns' && (
+        <ReturnsPage
+          onOpen={(n) => {
+            setFocusNemo(n)
+            setTab('prices_adj')
+          }}
+        />
+      )}
+      {tab === 'end_dates' && (
+        <EndDatesPage
+          onOpen={(n) => {
+            setFocusNemo(n)
+            setTab('prices_adj')
+          }}
+        />
+      )}
     </>
   )
 }

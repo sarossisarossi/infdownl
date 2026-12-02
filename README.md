@@ -53,7 +53,19 @@ docker run --rm -v "$(pwd)/web":/app -w /app node:20-alpine npm install
 
 ## Running it
 
-Two processes, in separate terminals:
+**Easiest: the scripts** (tmux, one window with five panes — postgres,
+pgweb, backend, frontend, shell):
+
+```bash
+./start.sh   # starts everything and attaches to the tmux session "mdhub"
+./end.sh     # stops everything in order (backend, frontend, pgweb, postgres)
+```
+
+`end.sh` lists any load job still marked `pending`/`running`. Jobs that started
+more than 15 minutes ago are reported as HUERFANA: the backend that ran them was
+stopped, so they will never finish. They are left unchanged in the database.
+
+**By hand:** two processes, in separate terminals:
 
 ```bash
 # Backend (FastAPI + job runner + scheduler), from mdhub/
@@ -82,6 +94,15 @@ address would resolve inside the container instead.
   with a per-row reprocess button.
 - **Jobs tab**: history of every background run, auto-refreshing while
   anything is pending/running, with a log tail per job.
+- **Dividends tab**: summary counts, a browsable and exportable table of
+  dividends (filter by company, type, dates), a payment-history chart per
+  company, the special cases that need a decision (unresolved corporate
+  actions), manual dividends, classification overrides, and a button that
+  reloads the archive. Overrides and reloads are described in `pending.md`
+  and in `docs/CHANGELOG_DIVIDENDOS.md`.
+- **By stock tab**: pick one ticker to see every dividend row and every
+  corporate action stored for it, with all fields. Rows excluded from exports
+  are shown struck through.
 
 The daily pipeline runs unattended on the configured cron (default: weekdays
 18:30) as long as the backend process is running — it downloads that day's
@@ -140,6 +161,82 @@ its hash doesn't collide with an already-registered real file).
 Frontend: `docker run --rm -v "$(pwd)/web":/app -w /app node:20-alpine npm run build`
 type-checks and production-builds the UI.
 
+## Dividends data
+
+The dividend pipeline reads the JSON captures in
+`datappl/data/dividendosbolsa/` and loads them into `dividends`,
+`corporate_actions_review` and related tables (see the ER diagrams in
+`docs/diagrams/`). The load job is `POST /api/pipelines/load_dividendos`
+(also the "Load dividendos archive" button). It is idempotent: manual rows are
+never overwritten, and rows missing from the new files are kept.
+
+Manual corrections never edit a table directly. Each one is stored in its
+own table and logged in `dividend_change_log`:
+
+| Need | Endpoint |
+|---|---|
+| Classify by description (every reload) | `/api/dividends/overrides`, `/api/dividends/corporate-actions/overrides` |
+| Set the type of one dividend | `PATCH /api/dividends/{id}/tipo` |
+| Set the declared currency / amount | `PATCH /api/dividends/{id}/currency`, `/declared-amount` |
+| Exclude one captured row (hidden, not deleted) | `POST /api/dividends/row-overrides` |
+| Read the change log | `GET /api/dividends/change-log` (+ `/export.csv`) |
+
+CSV downloads: `/api/dividends/export.csv`, `/api/dividends/mr/export.csv`
+(types `generico` and manual rows), `/api/dividends/corporate-actions/export.csv`,
+`/api/dividends/corporate-actions/mr/export.csv`. Dividend CSVs start with
+the dividend `id`, so a reviewed file can be matched back to the database.
+
+Stock payments (dividends paid in shares) are stored as corporate actions:
+origin = the company, counterparty = the stock delivered, ratio = quantity per
+share. Bonus shares of the same company are `bonus_issue`.
+
+- **Evolución inversión tab**: elige un ticker, una cantidad de acciones y una fecha de inicio; muestra tras cada
+  evento (dividendos, liberadas, OSA, splits, canjes) las acciones, las OSA y la caja por moneda. Solo lectura.
+
+## Precios de Yahoo Finance (parquet)
+
+`scripts/yahoo_prices.py` baja precios históricos de Yahoo Finance y los guarda en `data/yahoo_prices/<NEMO>.parquet`
+(un archivo por ticker, ignorado por git; no escribe en la base de datos). La conversión nemo → ticker de Yahoo
+está en `manual_overrides/yahoo_ticker_map.csv` (columnas `nemo, yahoo_ticker, enabled, note`; p. ej. `CMPC → CMPC.SN`).
+
+    python scripts/yahoo_prices.py init-map                     # crea o amplía el CSV desde la base (no toca lo editado)
+    python scripts/yahoo_prices.py download --tickers CMPC,BCI  # o sin --tickers: todos los habilitados
+    python scripts/yahoo_prices.py download --full              # rehace el historial completo
+    python scripts/yahoo_prices.py status
+
+Columnas del parquet: `date, open, high, low, close, adj_close, volume, dividends, stock_splits, nemo, yahoo_ticker`.
+La descarga es incremental; si Yahoo ajusta hacia atrás lo ya guardado (dividendo nuevo) se rehace el historial.
+`_status.csv` en la carpeta de salida deja el resultado de la última corrida. Los `-OSA` quedan deshabilitados.
+**Ojo:** `close` de Yahoo está ajustado por splits y acciones liberadas, así que no coincide con los precios sin
+ajustar de los boletines (p. ej. BCI 2016); sirve para series largas, no para comparar con precios de ejercicio.
+
+## Precios SAFP (descarga diaria)
+
+`scripts/descarga_safp_precios.py historico` baja todo desde 2001-01-03 a `preciosSafp/` (solo el `.txt` de cada día;
+reanudable); `diario` baja ayer y los días pendientes; `estado` resume lo descargado. Con la app levantada, un
+trabajo programado corre `diario` a las 06:00 (variable `SAFP_CRON`) y la tab **Precios SAFP** muestra el estado, el
+historial y un botón «Ejecutar ahora». Detalles en `docs/CHANGELOG_DIVIDENDOS.md` sección 25.
+
+## Carga manual
+
+La tab **Carga manual** permite crear un ticker, agregar un dividendo o una acción corporativa (varias series
+en una sola operación) y exportar el registro manual. Se valida en pantalla y otra vez en el backend
+(`app/store/manual_validation.py`). Pruebas del frontend: `cd web && npm test`.
+
+## Replicar lo hecho a mano en otro computador
+
+Lo manual (tickers, filas, revisiones, overrides, exclusiones) se exporta a
+`manual_overrides/manual_registry.json` y se reaplica por llave natural, no por `id`:
+
+```bash
+python scripts/manual_registry.py export                      # escribe el JSON
+python scripts/manual_registry.py import ruta.json            # simulación
+python scripts/manual_registry.py import ruta.json --apply    # aplica
+```
+
+Orden en un equipo nuevo: `alembic upgrade head`, cargar el archivo de dividendos, importar el registro,
+volver a cargar el archivo. Detalle en `docs/CHANGELOG_DIVIDENDOS.md` (sección 18).
+
 ## What's not built yet
 
 - SAFP portfolio ingestion (`app/ingest/safp.py` doesn't exist yet) — deferred
@@ -148,4 +245,9 @@ type-checks and production-builds the UI.
 - Job cancellation — the thread-pool runner has no cooperative cancellation;
   not needed yet since jobs run in single-digit seconds outside of a bulk
   backfill.
+- Dry-run for the archive load (preview of inserts/updates before writing).
+- Per-row type/currency/exclusion controls in the web UI (available by API only).
+- Changing a dividend's type in the loader: `tipo_id` is not updated on rows
+  that are already loaded (see `pending.md`).
+- A capture queue for tickers that have no dividend data yet.
 - Auth — none. This is a single-user localhost tool.

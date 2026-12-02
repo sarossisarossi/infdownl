@@ -7,19 +7,25 @@ POST /api/documents/{id}/reprocess endpoint -- a single-PDF extract+load
 takes well under a second, so it doesn't need the async job machinery.
 """
 
+import threading
 from collections.abc import Callable
 from datetime import date, datetime
 
 from app.config import get_settings
 from app.db import SessionLocal
 from app.extract.bulletin import BulletinFormatError, extract_bulletin_table
-from app.extract.dividendos import extract_dividendos
+from app.extract.dividendos import extract_dividendos, normalize_nemo, read_capture_files
 from app.ingest.bolsa import backfill_existing_bulletins, download_bulletin_range
 from app.jobs.registry import register
 from app.jobs.runner import JobContext
 from app.models import Document, DocumentStatus, JobType
 from app.store.bulletin_loader import load_bulletin_dataframe
-from app.store.dividendos_loader import load_corporate_actions_dataframe, load_dividends_dataframe
+from app.store.dividendos_loader import (
+    load_corporate_actions_dataframe,
+    load_dividends_dataframe,
+    load_row_exclusions,
+    record_empty_sources,
+)
 
 
 @register(JobType.backfill_filesbb)
@@ -115,14 +121,148 @@ def load_dividendos(ctx: JobContext) -> None:
     db = SessionLocal()
     try:
         data_dir = get_settings().data_dir / "dividendosbolsa"
-        dividends_df, corp_actions_df = extract_dividendos(data_dir)
+        exclusions = load_row_exclusions(db)
+        dividends_df, corp_actions_df = extract_dividendos(data_dir, exclusions)
+        _, empty_sources, malformed_rows = read_capture_files(data_dir)
+        empty_files = {e["source_file"] for e in empty_sources}
+        nemos_with_data = {normalize_nemo(p.stem) for p in data_dir.glob("*.json") if p.name not in empty_files}
+        empty_result = record_empty_sources(db, empty_sources, nemos_with_data)
+        for bad in malformed_rows:
+            ctx.log(f"skipped malformed row in {bad['source_file']}: missing {bad['missing']}")
         div_result = load_dividends_dataframe(db, dividends_df)
         corp_result = load_corporate_actions_dataframe(db, corp_actions_df)
         ctx.log(
             f"dividends: {div_result['rows_upserted']} rows ({div_result['manual_review']} manual), "
             f"corporate actions: {corp_result['rows_upserted']} rows "
             f"({corp_result['manual_review']} manual_review), "
-            f"{div_result['stocks_created'] + corp_result['stocks_created']} new stock(s) auto-created"
+            f"{div_result['stocks_created'] + corp_result['stocks_created']} new stock(s) auto-created, "
+            f"{len(empty_sources)} empty capture(s) skipped ({empty_result['recorded']} recorded, "
+            f"{empty_result['cleared']} cleared)"
         )
     finally:
         db.close()
+
+
+_safp_lock = threading.Lock()
+
+
+@register(JobType.safp_download)
+def safp_download(ctx: JobContext, dias: int = 10) -> None:
+    """Descarga diaria de precios SAFP: ayer y cualquier día hábil pendiente de los últimos `dias`.
+    Falla (job `failed`) si algún día no se pudo descargar tras los reintentos."""
+    from datetime import timedelta
+
+    from app.ingest import safp
+
+    if not _safp_lock.acquire(blocking=False):
+        ctx.log("ya hay una descarga SAFP en curso; esta ejecución no hace nada")
+        return
+    try:
+        today = date.today()
+        stats = safp.run(today - timedelta(days=dias), today - timedelta(days=1),
+                         get_settings().safp_dir, sleep=0.5, today=today, say=ctx.log)
+        ctx.log(f"resumen: {stats}")
+        try:
+            from app.ingest import safp_consolidar
+
+            safp_consolidar.consolidate(incremental=True, say=ctx.log)
+        except Exception as e:  # no tapar la descarga; se avisa y se reintenta mañana
+            ctx.log(f"ERROR consolidando parquet SAFP: {e}")
+            raise
+        if stats["errores"]:
+            raise RuntimeError(f"no se pudieron descargar: {', '.join(stats['fallidos'])}")
+    finally:
+        _safp_lock.release()
+
+
+@register(JobType.monthly_returns)
+def monthly_returns(ctx: JobContext) -> None:
+    """Recalcula la tabla safp_monthly_return (meses cerrados). Completa: recoge también correcciones de
+    acciones corporativas, alias o fechas de término."""
+    from app.store.monthly_returns import rebuild
+
+    db = SessionLocal()
+    try:
+        res = rebuild(db)
+    finally:
+        db.close()
+    ctx.log(f"{res['nemos']} nemos, {res['filas']} meses; último mes {res['ultimo_mes']}; "
+            f"{len(res['sin_movimiento'])} sin movimiento, {len(res['reemplazados'])} empalmados en su sucesor, "
+            f"{res['con_termino']} con fecha de término")
+    if res["errores"]:
+        raise RuntimeError(f"errores en {len(res['errores'])} nemos: {res['errores']}")
+
+
+_eodhd_locks = {"eod": threading.Lock(), "div": threading.Lock()}
+
+
+def _eodhd_download(ctx: JobContext, kind: str, exchange_code: str, codes: list[str] | None, scope: str | None,
+                    skip_downloaded: bool) -> None:
+    from app.ingest.eodhd_eod import download_many, select_codes
+
+    what = "precios" if kind == "eod" else "dividendos"
+    if not _eodhd_locks[kind].acquire(blocking=False):
+        ctx.log(f"ya hay una descarga EODHD de {what} en curso; esta ejecución no hace nada")
+        return
+    try:
+        if not codes:
+            db = SessionLocal()
+            try:
+                codes = select_codes(db, exchange_code, scope or "active", skip_downloaded, kind=kind)
+            finally:
+                db.close()
+        ctx.log(f"{exchange_code}: {len(codes)} tickers por descargar ({what})"
+                + (f" ({scope}{', sin los ya descargados' if skip_downloaded else ''})" if scope else ""))
+        ctx.set_progress(0, len(codes))
+        download_many(SessionLocal, exchange_code, codes, log=ctx.log, progress=ctx.set_progress,
+                      cancelled=ctx.is_cancelled, job_id=str(ctx.job_id), kind=kind)
+    finally:
+        _eodhd_locks[kind].release()
+
+
+@register(JobType.eodhd_eod)
+def eodhd_eod(ctx: JobContext, exchange_code: str, codes: list[str] | None = None, scope: str | None = None,
+              skip_downloaded: bool = False) -> None:
+    """Precios diarios EODHD (historia completa) de `codes`, o de todos los tickers `scope`
+    (active | delisted | all) de la bolsa. Uno a la vez: una segunda descarga no hace nada."""
+    _eodhd_download(ctx, "eod", exchange_code, codes, scope, skip_downloaded)
+
+
+@register(JobType.eodhd_div)
+def eodhd_div(ctx: JobContext, exchange_code: str, codes: list[str] | None = None, scope: str | None = None,
+              skip_downloaded: bool = False) -> None:
+    """Dividendos EODHD (historia completa), mismos parámetros que eodhd_eod. Puede correr a la vez que una
+    descarga de precios: ambas comparten el límite de llamadas por minuto."""
+    _eodhd_download(ctx, "div", exchange_code, codes, scope, skip_downloaded)
+
+
+_eodhd_bulk_lock = threading.Lock()
+
+
+@register(JobType.eodhd_bulk)
+def eodhd_bulk(ctx: JobContext, exchange_code: str, start: str, end: str, kinds: list[str],
+               skip_downloaded: bool = True, use_calendar: bool = True) -> None:
+    """Bulk EODHD (`eod-bulk-last-day`) de `exchange_code` para cada día con sesión entre start y end, de los
+    tipos `kinds` (eod, dividends, splits). Uno a la vez."""
+    from datetime import date as _date
+
+    from app.ingest.eodhd_bulk import BULK_COST, download_bulk, plan
+
+    if not _eodhd_bulk_lock.acquire(blocking=False):
+        ctx.log("ya hay una descarga bulk en curso; esta ejecución no hace nada")
+        return
+    try:
+        db = SessionLocal()
+        try:
+            p = plan(db, exchange_code, _date.fromisoformat(start), _date.fromisoformat(end), kinds,
+                     skip_downloaded, use_calendar)
+        finally:
+            db.close()
+        ctx.log(f"{exchange_code} {start} a {end}: {p['n_days']} días ({p['calendar']}), tipos {', '.join(p['kinds'])}; "
+                f"{p['n_requests']} consultas = {p['n_requests'] * BULK_COST} llamadas"
+                + (f"; {p['n_skipped']} ya descargadas se saltan" if p["n_skipped"] else ""))
+        ctx.set_progress(0, p["n_requests"])
+        download_bulk(SessionLocal, exchange_code, p["todo"], log=ctx.log, progress=ctx.set_progress,
+                      cancelled=ctx.is_cancelled, job_id=str(ctx.job_id))
+    finally:
+        _eodhd_bulk_lock.release()

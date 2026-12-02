@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import analysis, dividends, documents, health, jobs, pipelines, schedules
+from app.api import analysis, dividends, documents, eodhd, health, jobs, pipelines, returns, safp, schedules
 from app.jobs.schedules import start_scheduler, stop_scheduler
 
 
@@ -22,6 +22,10 @@ def create_app() -> FastAPI:
     app.include_router(schedules.router, prefix="/api")
     app.include_router(analysis.router, prefix="/api")
     app.include_router(dividends.router, prefix="/api")
+    app.include_router(safp.router, prefix="/api")
+    app.include_router(returns.router, prefix="/api")
+    app.include_router(eodhd.bulk_router, prefix="/api")  # antes que eodhd.router (rutas /eodhd/{kind}/…)
+    app.include_router(eodhd.router, prefix="/api")
     return app
 
 

@@ -80,6 +80,7 @@ class DividendOut(BaseModel):
     dedup_seq: int
     source_file: str
     classification_source: str
+    excluded: bool = False
 
 
 class DividendListOut(BaseModel):
@@ -102,6 +103,8 @@ class DividendCreate(BaseModel):
     num_acc_nue: int = 0
     pre_ant_vc: float = 0.0
     pre_ex_vc: float = 0.0
+    # Un reingreso idéntico se rechaza (409); true = es otro pago idéntico de verdad.
+    allow_duplicate: bool = False
 
 
 class CorporateActionOut(BaseModel):
@@ -118,6 +121,12 @@ class CorporateActionOut(BaseModel):
     classification_source: str
     reviewed_at: datetime | None
     source_file: str
+    num_acc_ant: int = 0
+    num_acc_der: int = 0
+    num_acc_nue: int = 0
+    dedup_seq: int = 0
+    captured_at: datetime | None = None
+    excluded: bool = False
 
 
 class CorporateActionListOut(BaseModel):

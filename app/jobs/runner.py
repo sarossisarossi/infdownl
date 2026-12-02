@@ -13,6 +13,8 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import func, update
+
 from app.db import SessionLocal
 from app.jobs.registry import get_handler
 from app.models import Job, JobStatus, JobType
@@ -25,11 +27,21 @@ class JobContext:
         self.job_id = job_id
 
     def log(self, message: str) -> None:
+        # Concatenación atómica en SQL: varios hilos de un mismo job pueden escribir a la vez sin pisarse.
+        db = SessionLocal()
+        try:
+            db.execute(update(Job).where(Job.id == self.job_id)
+                       .values(log=func.coalesce(Job.log, "") + f"{message}\n"))
+            db.commit()
+        finally:
+            db.close()
+
+    def is_cancelled(self) -> bool:
+        """True si alguien marcó el job como `cancelled` (los handlers largos lo revisan entre pasos)."""
         db = SessionLocal()
         try:
             job = db.get(Job, self.job_id)
-            job.log = f"{job.log}{message}\n"
-            db.commit()
+            return job is not None and job.status == JobStatus.cancelled
         finally:
             db.close()
 
@@ -48,6 +60,10 @@ def _run(job_id: UUID, job_type: JobType, params: dict[str, Any]) -> None:
     db = SessionLocal()
     try:
         job = db.get(Job, job_id)
+        if job.status == JobStatus.cancelled:  # cancelado antes de empezar
+            job.finished_at = datetime.utcnow()
+            db.commit()
+            return
         job.status = JobStatus.running
         job.started_at = datetime.utcnow()
         db.commit()
@@ -65,7 +81,8 @@ def _run(job_id: UUID, job_type: JobType, params: dict[str, Any]) -> None:
     db = SessionLocal()
     try:
         job = db.get(Job, job_id)
-        job.status = status
+        if job.status != JobStatus.cancelled:  # si se canceló, queda cancelado
+            job.status = status
         job.finished_at = datetime.utcnow()
         db.commit()
     finally:

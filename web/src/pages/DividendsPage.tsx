@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { actionProblems, parseDecimalStrict } from '../lib/manualValidation'
+import { useCallback, useEffect, useId, useState } from 'react'
 import {
   api,
   type CorporateActionOverride,
@@ -50,6 +51,7 @@ export function DividendsPage() {
   const [fxOnly, setFxOnly] = useState(false)
   const [page, setPage] = useState(0)
   const [dividends, setDividends] = useState<{ total: number; rows: DividendRow[] } | null>(null)
+  const [showAddAction, setShowAddAction] = useState(false)
   const [timelineRows, setTimelineRows] = useState<DividendRow[]>([])
 
   // special cases
@@ -355,9 +357,31 @@ export function DividendsPage() {
         a known stock (equity conversions like ENERSIS → ENELAM/ENELCHILE, or renames like LAN → LTM). Resolving marks
         the row manual so reloads never overwrite it; saving an override also re-applies the fix on every future load.
       </p>
+      <form className="inline" onSubmit={(e) => e.preventDefault()}>
+        <button className="secondary" type="button" onClick={() => setShowAddAction(!showAddAction)}>
+          {showAddAction ? 'Cancel' : 'Add row'}
+        </button>
+        <span className="muted">for an event with no row yet; to add a series to an existing case use its “Add row”</span>
+      </form>
+      {showAddAction && (
+        <AddCorporateActionForm
+          nemos={nemos}
+          types={types}
+          onCreated={() => {
+            setShowAddAction(false)
+            refreshSpecialCases()
+            refreshSummary()
+            if (showAllActions) {
+              api.listCorporateActions({ limit: 500 }).then(setAllActions).catch((e) => setError((e as Error).message))
+            }
+          }}
+          onError={setError}
+        />
+      )}
       <SpecialCasesTable
         rows={pendingActions}
         types={types}
+        nemos={nemos}
         onChanged={() => {
           refreshSpecialCases()
           refreshSummary()
@@ -376,6 +400,7 @@ export function DividendsPage() {
           <SpecialCasesTable
             rows={allActions.rows}
             types={types}
+            nemos={nemos}
             onChanged={() => {
               refreshSpecialCases()
               refreshSummary()
@@ -432,11 +457,13 @@ export function DividendsPage() {
 function SpecialCasesTable({
   rows,
   types,
+  nemos,
   onChanged,
   onError,
 }: {
   rows: CorporateActionRow[]
   types: DividendTypeCodes | null
+  nemos: string[]
   onChanged: () => void
   onError: (msg: string | null) => void
 }) {
@@ -465,6 +492,7 @@ function SpecialCasesTable({
             key={a.id}
             action={a}
             types={types}
+            nemos={nemos}
             resolving={resolvingId === a.id}
             onToggleResolve={() => setResolvingId(resolvingId === a.id ? null : a.id)}
             onChanged={() => {
@@ -482,6 +510,7 @@ function SpecialCasesTable({
 function SpecialCaseRow({
   action,
   types,
+  nemos,
   resolving,
   onToggleResolve,
   onChanged,
@@ -489,6 +518,7 @@ function SpecialCaseRow({
 }: {
   action: CorporateActionRow
   types: DividendTypeCodes | null
+  nemos: string[]
   resolving: boolean
   onToggleResolve: () => void
   onChanged: () => void
@@ -499,6 +529,7 @@ function SpecialCaseRow({
   const [ratioOld, setRatioOld] = useState(action.ratio_old?.toString() ?? '')
   const [counterparty, setCounterparty] = useState(action.counterparty_nemo ?? '')
   const [alsoOverride, setAlsoOverride] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [saving, setSaving] = useState(false)
 
   async function handleSave() {
@@ -509,7 +540,7 @@ function SpecialCaseRow({
         action_type: actionType,
         ratio_new: ratioNew ? Number(ratioNew) : undefined,
         ratio_old: ratioOld ? Number(ratioOld) : undefined,
-        counterparty_nemo: counterparty || undefined,
+        counterparty_nemo: counterparty.trim(), // '' clears it
       })
       if (alsoOverride) {
         await api.createCorporateActionOverride({
@@ -554,9 +585,34 @@ function SpecialCaseRow({
         <td>
           <button className="secondary" type="button" onClick={onToggleResolve}>
             {resolving ? 'Cancel' : 'Resolve'}
+          </button>{' '}
+          <button className="secondary" type="button" onClick={() => setAdding(!adding)}>
+            {adding ? 'Cancel add' : 'Add row'}
           </button>
         </td>
       </tr>
+      {adding && (
+        <tr>
+          <td colSpan={7}>
+            <AddCorporateActionForm
+              nemos={nemos}
+              types={types}
+              initial={{
+                nemo: action.nemo,
+                actionType: action.action_type === 'manual_review' ? 'exchange_other' : action.action_type,
+                descrip: action.descrip_vc,
+                fecLim: action.fec_lim,
+                fecPago: action.fec_pago ?? '',
+              }}
+              onCreated={() => {
+                setAdding(false)
+                onChanged()
+              }}
+              onError={onError}
+            />
+          </td>
+        </tr>
+      )}
       {resolving && (
         <tr>
           <td colSpan={7}>
@@ -692,6 +748,164 @@ function AddDividendForm({
           {saving ? 'saving…' : 'Add dividend'}
         </button>
       </form>
+      {result && <p className="muted">{result}</p>}
+    </>
+  )
+}
+
+function parseDecimal(v: string): number {
+  return parseDecimalStrict(v) ?? NaN
+}
+
+export function AddCorporateActionForm({
+  nemos,
+  types,
+  initial,
+  onCreated,
+  onError,
+}: {
+  nemos: string[]
+  types: DividendTypeCodes | null
+  initial?: { nemo: string; actionType: string; descrip: string; fecLim: string; fecPago: string }
+  onCreated: () => void
+  onError: (msg: string | null) => void
+}) {
+  const listId = useId()
+  const [nemo, setNemo] = useState(initial?.nemo ?? '')
+  const [actionType, setActionType] = useState(initial?.actionType ?? 'exchange_other')
+  const [descrip, setDescrip] = useState(initial?.descrip ?? '')
+  const [fecLim, setFecLim] = useState(initial?.fecLim ?? '')
+  const [fecPago, setFecPago] = useState(initial?.fecPago ?? '')
+  const [legs, setLegs] = useState([{ counterparty: '', ratioNew: '', ratioOld: '1' }])
+  const [saving, setSaving] = useState(false)
+  const [result, setResult] = useState<string | null>(null)
+  const [dupHint, setDupHint] = useState(false)
+  const [allowDup, setAllowDup] = useState(false)
+
+  function updateLeg(i: number, patch: Partial<(typeof legs)[number]>) {
+    setLegs(legs.map((l, idx) => (idx === i ? { ...l, ...patch } : l)))
+  }
+
+  const problems = actionProblems({ nemo, actionType, descrip, fecLim, fecPago, legs })
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    setSaving(true)
+    setResult(null)
+    onError(null)
+    try {
+      const created = await api.createCorporateAction({
+        nemo,
+        action_type: actionType,
+        descrip_vc: descrip,
+        fec_lim: fecLim,
+        fec_pago: fecPago || undefined,
+        allow_duplicate: allowDup || undefined,
+        legs: legs.map((l) => ({
+          counterparty_nemo: l.counterparty,
+          ratio_new: parseDecimal(l.ratioNew),
+          ratio_old: parseDecimal(l.ratioOld),
+        })),
+      })
+      setResult(`added ${created.length} row(s): ${created.map((r) => `id ${r.id} → ${r.counterparty_nemo}`).join(', ')}`)
+      if (!initial) setDescrip('')
+      setLegs([{ counterparty: '', ratioNew: '', ratioOld: '1' }])
+      setDupHint(false)
+      setAllowDup(false)
+      onCreated()
+    } catch (err) {
+      if ((err as Error).message.startsWith('409')) setDupHint(true)
+      onError((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <form className="inline" onSubmit={handleSubmit}>
+        <label>
+          Ticker (origin)
+          <input type="text" list={listId} value={nemo} onChange={(e) => setNemo(e.target.value)} size={12} required />
+          <datalist id={listId}>
+            {nemos.map((n) => (
+              <option key={n} value={n} />
+            ))}
+          </datalist>
+        </label>
+        <label>
+          Type
+          <select value={actionType} onChange={(e) => setActionType(e.target.value)}>
+            {types?.corporate_action_types.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Description
+          <input type="text" value={descrip} onChange={(e) => setDescrip(e.target.value)} size={32} required />
+        </label>
+        <label>
+          Fec. límite
+          <input type="date" value={fecLim} onChange={(e) => setFecLim(e.target.value)} required />
+        </label>
+        <label>
+          Fec. pago
+          <input type="date" value={fecPago} onChange={(e) => setFecPago(e.target.value)} />
+        </label>
+        <br />
+        {legs.map((l, i) => (
+          <span key={i} className="inline">
+            <label>
+              Counterparty {i + 1}
+              <input
+                type="text"
+                list={listId}
+                value={l.counterparty}
+                onChange={(e) => updateLeg(i, { counterparty: e.target.value })}
+                size={12}
+              />
+            </label>
+            <label>
+              New
+              <input type="text" inputMode="decimal" value={l.ratioNew} onChange={(e) => updateLeg(i, { ratioNew: e.target.value })} size={8} />
+            </label>
+            <label>
+              Old
+              <input type="text" inputMode="decimal" value={l.ratioOld} onChange={(e) => updateLeg(i, { ratioOld: e.target.value })} size={8} />
+            </label>
+            {legs.length > 1 && (
+              <button className="secondary" type="button" onClick={() => setLegs(legs.filter((_, idx) => idx !== i))}>
+                remove
+              </button>
+            )}
+          </span>
+        ))}
+        <button
+          className="secondary"
+          type="button"
+          onClick={() => setLegs([...legs, { counterparty: '', ratioNew: '', ratioOld: '1' }])}
+        >
+          + series
+        </button>
+        <button className="primary" type="submit" disabled={saving || problems.length > 0}>
+          {saving ? 'saving…' : `Add ${legs.length} row(s)`}
+        </button>
+        {dupHint && (
+          <label>
+            <input type="checkbox" checked={allowDup} onChange={(e) => setAllowDup(e.target.checked)} /> es otra fila idéntica
+          </label>
+        )}
+      </form>
+      {nemo && problems.length > 0 && (
+        <ul className="error">
+          {problems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
       {result && <p className="muted">{result}</p>}
     </>
   )

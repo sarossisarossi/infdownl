@@ -12,6 +12,19 @@ class Settings(BaseSettings):
     download_delay_min_seconds: float = 0
     download_delay_max_seconds: float = 15
     daily_pipeline_cron: str = "30 18 * * 1-5"
+    # Descarga diaria de precios SAFP (hora local del servidor, 06:00 todos los días).
+    safp_cron: str = "0 6 * * *"
+    # Retornos mensuales: días 1 a 5 de cada mes, después de la descarga SAFP (repetirlo corrige un cierre
+    # que llegó tarde; el cálculo es completo e idempotente).
+    monthly_returns_cron: str = "30 7 1-5 * *"
+    safp_dir: Path = Path(__file__).resolve().parent.parent / "preciosSafp"
+    # Token EODHD (pestaña EODHD y scripts/eodhd_check.py). Nunca se muestra ni se registra.
+    eodhd_api_token: str | None = None
+    # Límite de EODHD: 1000 llamadas por minuto por token. Se deja margen; lo respeta todo el proceso backend
+    # (listas y precios). Un script corriendo a la vez en otra terminal NO comparte este contador.
+    eodhd_max_requests_per_minute: int = 950
+    # Descargas de precios en paralelo (~1,7 s por ticker largo: 16 hilos ≈ 550/min; el limitador pone el techo).
+    eodhd_eod_workers: int = 16
 
 
 @lru_cache

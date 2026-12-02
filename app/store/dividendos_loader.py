@@ -6,19 +6,22 @@ idempotent upsert, mirroring app.store.bulletin_loader's pattern.
 """
 
 import math
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pandas as pd
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.extract.dividendos import normalize_nemo
+from app.store.stock_lookup import stocks_by_norm
 from app.models import (
     CorporateActionOverride,
     CorporateActionReview,
     CorporateActionType,
     Dividend,
     DividendOverride,
+    DividendSourceEmpty,
+    RowClassificationOverride,
     DividendType,
     Stock,
 )
@@ -43,7 +46,7 @@ def get_or_create_stocks_for_dividendos(db: Session, nemos: list[str]) -> tuple[
     a row's "LAS CONDES" correctly resolves against an existing "LAS_CONDES".
     """
     norm_to_raw = {normalize_nemo(n): n for n in nemos}
-    existing = {normalize_nemo(s.nemo): s.id for s in db.query(Stock).all()}
+    existing = {k: v.id for k, v in stocks_by_norm(db).items()}
 
     new_norms = [n for n in norm_to_raw if n not in existing]
     if new_norms:
@@ -175,6 +178,7 @@ def load_corporate_actions_dataframe(db: Session, df: pd.DataFrame) -> dict:
             "action_type_id": corp_types[r.action_type],
             "descrip_vc": r.descrip_vc,
             "fec_lim": r.fec_lim,
+            "dedup_seq": int(r.dedup_seq),
             "fec_pago": _none_if_nan(r.fec_pago),
             "ratio_new": _none_if_nan(r.ratio_new),
             "ratio_old": _none_if_nan(r.ratio_old),
@@ -192,7 +196,7 @@ def load_corporate_actions_dataframe(db: Session, df: pd.DataFrame) -> dict:
     stmt = pg_insert(CorporateActionReview).values(rows)
     mutable_cols = [
         c for c in rows[0]
-        if c not in ("stock_id", "fec_lim", "descrip_vc", "action_type_id", "classification_source")
+        if c not in ("stock_id", "fec_lim", "descrip_vc", "dedup_seq")
     ]
     update_cols = {c: stmt.excluded[c] for c in mutable_cols}
     stmt = stmt.on_conflict_do_update(
@@ -208,3 +212,43 @@ def load_corporate_actions_dataframe(db: Session, df: pd.DataFrame) -> dict:
         "rows_upserted": len(rows),
         "manual_review": manual_review_count,
     }
+
+
+
+def record_empty_sources(db: Session, empty_sources: list[dict], nemos_with_data: set[str]) -> dict:
+    """Upserts captures with an empty payload into dividend_source_empty, so
+    the capture step can skip those tickers. A ticker that has a non-empty
+    capture in this run is removed from the table instead."""
+    now = datetime.now(timezone.utc)
+    to_record = [e for e in empty_sources if e["nemo"] not in nemos_with_data]
+
+    cleared = db.query(DividendSourceEmpty).filter(DividendSourceEmpty.nemo.in_(nemos_with_data)).delete(
+        synchronize_session=False
+    ) if nemos_with_data else 0
+
+    if to_record:
+        rows = [{**e, "reason": "empty_payload", "recorded_at": now} for e in to_record]
+        stmt = pg_insert(DividendSourceEmpty).values(rows)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[DividendSourceEmpty.nemo],
+            set_={
+                "source_file": stmt.excluded.source_file,
+                "page_url": stmt.excluded.page_url,
+                "request_url": stmt.excluded.request_url,
+                "captured_at": stmt.excluded.captured_at,
+                "reason": stmt.excluded.reason,
+                "recorded_at": stmt.excluded.recorded_at,
+            },
+        )
+        db.execute(stmt)
+    db.commit()
+    return {"recorded": len(to_record), "cleared": cleared}
+
+
+def load_row_exclusions(db: Session) -> dict[str, set]:
+    """Excluded rows, grouped by the table they belong to, as
+    {target_table: {(nemo_norm, descrip_norm, fec_lim), ...}}."""
+    out: dict[str, set] = {}
+    for o in db.query(RowClassificationOverride).filter(RowClassificationOverride.action == "exclude"):
+        out.setdefault(o.target_table, set()).add((o.nemo, o.descrip_norm, o.fec_lim))
+    return out

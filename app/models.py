@@ -42,6 +42,11 @@ class JobType(str, enum.Enum):
     daily_pipeline = "daily_pipeline"
     backfill_filesbb = "backfill_filesbb"
     load_dividendos = "load_dividendos"
+    safp_download = "safp_download"
+    monthly_returns = "monthly_returns"
+    eodhd_eod = "eodhd_eod"
+    eodhd_div = "eodhd_div"
+    eodhd_bulk = "eodhd_bulk"
 
 
 class JobStatus(str, enum.Enum):
@@ -112,8 +117,9 @@ class Stock(Base):
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     sector: Mapped[str | None] = mapped_column(String(255), nullable=True)
     origin: Mapped[str] = mapped_column(String(20), default="manual")
-    """'manual' for curated rows; 'auto_dividend' for rows auto-created by the
-    dividendos loader when a JSON file's nemo wasn't already present."""
+    """'manual' is the default (bulletin loader); 'auto_dividend' for rows auto-created by
+    the dividendos loader when a JSON file's nemo wasn't already present; 'manual_added'
+    for tickers added by hand through POST /api/dividends/stocks."""
 
 
 class Price(Base):
@@ -197,7 +203,7 @@ class CorporateActionReview(Base):
 
     __tablename__ = "corporate_actions_review"
     __table_args__ = (
-        UniqueConstraint("stock_id", "fec_lim", "descrip_vc", name="uq_corp_action_natural_key"),
+        UniqueConstraint("stock_id", "fec_lim", "descrip_vc", "dedup_seq", name="uq_corp_action_natural_key"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -205,6 +211,7 @@ class CorporateActionReview(Base):
     action_type_id: Mapped[int] = mapped_column(ForeignKey("corporate_action_type.id"))
     descrip_vc: Mapped[str] = mapped_column(Text)
     fec_lim: Mapped[date] = mapped_column(Date)
+    dedup_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     fec_pago: Mapped[date | None] = mapped_column(Date, nullable=True)
     ratio_new: Mapped[float | None] = mapped_column(Float, nullable=True)
     ratio_old: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -244,3 +251,319 @@ class CorporateActionOverride(Base):
     counterparty_nemo: Mapped[str | None] = mapped_column(String(255), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class DividendSourceEmpty(Base):
+    """Tickers whose dividend page came back with an empty payload (e.g.
+    delisted or no response). Recorded by the dividendos loader so the
+    capture step can skip them instead of downloading them again."""
+
+    __tablename__ = "dividend_source_empty"
+
+    nemo: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_file: Mapped[str] = mapped_column(String(255))
+    page_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[str] = mapped_column(String(64), default="empty_payload")
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class DividendChangeLog(Base):
+    """Record of every manual change made to dividend or corporate-action data:
+    what changed, the old and new values, the event date the change belongs to
+    (effective_date, e.g. fec_lim), and when it was recorded. Rows are never
+    deleted; a change that is undone is recorded as its own row."""
+
+    __tablename__ = "dividend_change_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    target_table: Mapped[str] = mapped_column(String(40))
+    target_nemo: Mapped[str] = mapped_column(String(64))
+    target_descrip: Mapped[str] = mapped_column(Text)
+    effective_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    change_type: Mapped[str] = mapped_column(String(40))
+    old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class RowClassificationOverride(Base):
+    """Manual decision about one captured row, keyed by its identity
+    (nemo, normalized description, event date) and the table it currently
+    belongs to. 'exclude' hides the row from the loader and the exports
+    without deleting it. Future actions can move a row between tables."""
+
+    __tablename__ = "row_classification_override"
+    __table_args__ = (
+        UniqueConstraint("target_table", "nemo", "descrip_norm", "fec_lim", name="uq_row_override"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    target_table: Mapped[str] = mapped_column(String(40))
+    nemo: Mapped[str] = mapped_column(String(64))
+    descrip_norm: Mapped[str] = mapped_column(Text)
+    fec_lim: Mapped[date] = mapped_column(Date)
+    action: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class RightsIssueTermsOverride(Base):
+    """Términos de una emisión de pago (OSA) corregidos a mano: precio de ejercicio y su moneda, y
+    opcionalmente el ratio. Se identifica por (ticker normalizado, fec_lim, descripción normalizada).
+    La calculadora de evolución de inversión usa estos valores antes que los del texto."""
+
+    __tablename__ = "rights_issue_terms_override"
+    __table_args__ = (UniqueConstraint("nemo", "fec_lim", "descrip_norm", name="uq_rights_terms"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nemo: Mapped[str] = mapped_column(String(64))
+    fec_lim: Mapped[date] = mapped_column(Date)
+    descrip_norm: Mapped[str] = mapped_column(Text)
+    strike_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    strike_currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    ratio_new: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ratio_old: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class NemoAlias(Base):
+    """Cambio de nombre de un mismo papel, registrado a mano. La bolsa lista dividendos y acciones
+    corporativas bajo el nombre nuevo; SAFP publica los precios con el nombre de cada época. El alias dice que
+    `old_nemo` y `new_nemo` son el mismo papel y que el cambio ocurrió después de `last_date` (último día con
+    precio del nombre antiguo). No modifica ningún dato original. Una fila anulada no se borra: queda con
+    `revoked_at`."""
+
+    __tablename__ = "nemo_alias"
+    __table_args__ = (UniqueConstraint("old_nemo", "new_nemo", name="uq_nemo_alias"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    old_nemo: Mapped[str] = mapped_column(String(64))
+    new_nemo: Mapped[str] = mapped_column(String(64))
+    last_date: Mapped[date] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SafpMonthlyReturn(Base):
+    """Retorno total mensual de cada acción SAFP (Price + CA con dividendos reinvertidos). Tabla derivada:
+    se reconstruye completa con `app.store.monthly_returns.rebuild`; no es dato original."""
+
+    __tablename__ = "safp_monthly_return"
+
+    nemo: Mapped[str] = mapped_column(String(64), primary_key=True)
+    mes: Mapped[date] = mapped_column(Date, primary_key=True)  # primer día del mes
+    retorno_total: Mapped[float] = mapped_column(Float)  # precio_fin / precio_ini − 1
+    fecha_ini: Mapped[date] = mapped_column(Date)  # último cierre del mes anterior con datos
+    fecha_fin: Mapped[date] = mapped_column(Date)  # último cierre del mes
+    precio_ini: Mapped[float] = mapped_column(Float)  # precio_ajustado_div
+    precio_fin: Mapped[float] = mapped_column(Float)
+    n_dias: Mapped[int] = mapped_column(Integer)  # días con precio en el mes
+    n_cambios: Mapped[int] = mapped_column(Integer)  # días en que el precio publicado cambió (0 = congelado)
+    origen: Mapped[str | None] = mapped_column(String(64), nullable=True)  # nemo SAFP del cierre (≠ nemo si empalmado)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class PriceOverride(Base):
+    """Corrección manual de un precio SAFP mal publicado. No modifica el parquet: se aplica al leer los
+    precios (app.store.safp_prices). `action`: 'replace' (usa `precio`) o 'exclude' (quita el día). Una fila
+    anulada no se borra: queda con `revoked_at`; volver a corregir el mismo día la reactiva."""
+
+    __tablename__ = "price_override"
+    __table_args__ = (UniqueConstraint("tipo", "nemo", "fecha", name="uq_price_override"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tipo: Mapped[str] = mapped_column(String(10), default="ACC")
+    nemo: Mapped[str] = mapped_column(String(64))  # normalizado
+    fecha: Mapped[date] = mapped_column(Date)
+    action: Mapped[str] = mapped_column(String(10))  # replace | exclude
+    precio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    precio_original: Mapped[float | None] = mapped_column(Float, nullable=True)  # lo publicado por SAFP al corregir
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ── EODHD (esquema `eodhd`): copia de las listas de EODHD, bajadas solo cuando el usuario aprieta un botón ──
+# Nada se borra: si un registro deja de venir en una descarga se marca `removed_at`; si vuelve, se limpia.
+# `first_seen_at` = primera descarga en que apareció; `last_seen_at` = última descarga (botón) en que vino.
+
+
+class EodhdExchange(Base):
+    """Bolsa listada por EODHD (`/api/exchanges-list/`)."""
+
+    __tablename__ = "exchange"
+    __table_args__ = {"schema": "eodhd"}
+
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    operating_mic: Mapped[str | None] = mapped_column(Text, nullable=True)
+    country: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    country_iso2: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    country_iso3: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EodhdSymbol(Base):
+    """Ticker de una bolsa EODHD (`/api/exchange-symbol-list/{exchange_code}`). `exchange_code` es la bolsa
+    consultada; `exchange` es el campo que devuelve EODHD (en US puede ser NYSE, NASDAQ, …)."""
+
+    __tablename__ = "symbol"
+    __table_args__ = (UniqueConstraint("exchange_code", "code", name="uq_eodhd_symbol"), {"schema": "eodhd"})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    exchange_code: Mapped[str] = mapped_column(String(32), index=True)
+    code: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    country: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    exchange: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    isin: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # True = vino en la lista de deslistados (delisted=1); None = bajado antes de existir el flag
+    delisted: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EodhdFetchLog(Base):
+    """Una fila por cada descarga (botón apretado), con lo que cambió."""
+
+    __tablename__ = "fetch_log"
+    __table_args__ = {"schema": "eodhd"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(16))  # exchanges | symbols
+    exchange_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    n_total: Mapped[int] = mapped_column(Integer)
+    n_new: Mapped[int] = mapped_column(Integer)
+    n_updated: Mapped[int] = mapped_column(Integer)
+    n_removed: Mapped[int] = mapped_column(Integer)
+    n_reappeared: Mapped[int] = mapped_column(Integer)
+    n_delisted: Mapped[int | None] = mapped_column(Integer, nullable=True)  # de n_total, cuántos deslistados
+
+
+class EodhdEodPrice(Base):
+    """Precio diario EODHD (`/api/eod/{code}.{exchange_code}`, historia completa). Una descarga nueva
+    actualiza las filas que vuelven a venir (EODHD recalcula `adjusted_close` con cada dividendo/split);
+    nunca se borran filas."""
+
+    __tablename__ = "eod_price"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    open: Mapped[float | None] = mapped_column(Float, nullable=True)
+    high: Mapped[float | None] = mapped_column(Float, nullable=True)
+    low: Mapped[float | None] = mapped_column(Float, nullable=True)
+    close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    adjusted_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volume: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class EodhdEodDownload(Base):
+    """Estado de la última descarga de precios de cada ticker."""
+
+    __tablename__ = "eod_download"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # último intento
+    ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # último éxito
+    n_rows: Mapped[int] = mapped_column(Integer, default=0)  # filas recibidas en la última descarga exitosa
+    first_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)  # error del último intento (None = ok)
+    job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class EodhdDividend(Base):
+    """Dividendo EODHD (`/api/div/{code}.{exchange_code}`, historia completa). `seq` distingue dos dividendos
+    con la misma fecha ex (0 = el primero que viene). Una descarga nueva actualiza lo que vuelve a venir; lo
+    que deja de venir se marca `removed_at` (no se borra) y se limpia si reaparece. Respuesta vacía: no se
+    marca nada."""
+
+    __tablename__ = "dividend"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    date: Mapped[date] = mapped_column(Date, primary_key=True)  # fecha ex-dividendo
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, default=0)
+    value: Mapped[float | None] = mapped_column(Float, nullable=True)  # ajustado por splits posteriores
+    unadjusted_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    declaration_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    record_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    payment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    period: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EodhdDivDownload(Base):
+    """Estado de la última descarga de dividendos de cada ticker (mismas columnas que eod_download;
+    n_rows = dividendos recibidos)."""
+
+    __tablename__ = "div_download"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    n_rows: Mapped[int] = mapped_column(Integer, default=0)
+    first_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class EodhdSplit(Base):
+    """Split EODHD (por ahora solo del bulk `type=splits`). `split` es el texto recibido ("2.000000/1.000000"
+    = 2 acciones nuevas por 1 antigua); ratio_new/ratio_old son sus dos números. Nada se borra."""
+
+    __tablename__ = "split"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    split: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ratio_new: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ratio_old: Mapped[float | None] = mapped_column(Float, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EodhdBulkDownload(Base):
+    """Estado de cada consulta bulk (`eod-bulk-last-day`): una fila por bolsa, tipo (eod | dividends | splits)
+    y día pedido."""
+
+    __tablename__ = "bulk_download"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    n_rows: Mapped[int] = mapped_column(Integer, default=0)
+    n_new: Mapped[int] = mapped_column(Integer, default=0)  # filas que no estaban en la base
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

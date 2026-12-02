@@ -4,6 +4,8 @@ cron firing looks identical to a user clicking the button -- same jobs-table
 row, same JobContext, same code path.
 """
 
+from datetime import datetime, timedelta
+
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -14,10 +16,29 @@ from app.models import JobType, ScheduleConfig
 
 _scheduler = BackgroundScheduler()
 _JOB_ID = "daily_pipeline"
+SAFP_JOB_ID = "safp_daily"
+SAFP_CATCHUP_ID = "safp_catchup"
+MONTHLY_RETURNS_JOB_ID = "monthly_returns"
+CATCHUP_DELAY_SECONDS = 30
 
 
 def _fire_daily_pipeline() -> None:
     submit_job(JobType.daily_pipeline)
+
+
+def _fire_safp() -> None:
+    submit_job(JobType.safp_download)
+
+
+def _fire_monthly_returns() -> None:
+    submit_job(JobType.monthly_returns)
+
+
+def safp_has_pending() -> bool:
+    """¿Hay un día hábil reciente sin intentar? (comprobación local, sin red)."""
+    from app.ingest.safp import recent_days_state
+
+    return any(d["state"] == "pendiente" for d in recent_days_state(get_settings().safp_dir, datetime.now().date()))
 
 
 def parse_cron(cron: str) -> CronTrigger:
@@ -55,6 +76,15 @@ def start_scheduler() -> None:
         config = get_or_create_config(db)
         _scheduler.start()
         apply_config(config)
+        _scheduler.add_job(_fire_safp, parse_cron(get_settings().safp_cron), id=SAFP_JOB_ID,
+                           replace_existing=True, misfire_grace_time=6 * 3600, coalesce=True)
+        _scheduler.add_job(_fire_monthly_returns, parse_cron(get_settings().monthly_returns_cron),
+                           id=MONTHLY_RETURNS_JOB_ID, replace_existing=True, misfire_grace_time=12 * 3600,
+                           coalesce=True)
+        # Si la app estuvo apagada a las 06:00, se recupera poco después de arrancar.
+        if safp_has_pending():
+            _scheduler.add_job(_fire_safp, "date", id=SAFP_CATCHUP_ID, replace_existing=True,
+                               run_date=datetime.now() + timedelta(seconds=CATCHUP_DELAY_SECONDS))
     finally:
         db.close()
 

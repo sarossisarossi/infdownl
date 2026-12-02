@@ -6,6 +6,8 @@ export type JobType =
   | 'daily_pipeline'
   | 'backfill_filesbb'
   | 'load_dividendos'
+  | 'safp_download'
+  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk'
 export type JobStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 export interface Document {
@@ -18,6 +20,189 @@ export interface Document {
   error_detail: string | null
   created_at: string
   updated_at: string
+}
+
+export type SafpState = 'al_dia' | 'descargando' | 'pendiente' | 'error'
+export interface SafpStatus {
+  state: SafpState
+  message: string
+  cron: string
+  next_run: string | null
+  folder: string
+  files: number
+  first_file: string | null
+  last_file: string | null
+  recent: { date: string; state: 'ok' | 'sin_dato' | 'pendiente' }[]
+  last_job: Job | null
+  last_success_at: string | null
+  parquet: { exists: boolean; rows: number; last_date: string | null; size_mb: number; tipos: string[]; up_to_date: boolean }
+}
+
+export interface SafpPricePoint {
+  fecha: string
+  moneda: string
+  precio: number | null
+  c5: number | null
+  c6: number | null
+  c7: number | null
+  c8: string | null
+  precio_safp?: number | null // lo publicado por SAFP si el precio fue corregido a mano
+  corregido?: boolean
+}
+
+export interface SafpAdjustedPoint extends SafpPricePoint {
+  factor: number
+  precio_ajustado: number | null
+  factor_div: number
+  precio_ajustado_div: number | null
+  origen: string
+  precio_origen: number | null
+}
+export interface SafpAdjustingEvent {
+  fec_lim: string
+  action_type: string
+  descrip: string
+  ratio_new: number | null
+  ratio_old: number | null
+  multiplier: number | null
+  applied: boolean
+  reason: string | null
+  effective_from: string | null
+  nemo: string
+  categoria: 'accion' | 'dividendo'
+  monto: number | null
+  precio_cum: number | null
+  heredado_de: string | null
+}
+export interface SafpSplice {
+  pred: string
+  succ: string
+  fec_lim: string
+  ratio_new: number
+  ratio_old: number
+  descrip: string
+  empalmado: boolean
+  reason: string | null
+  razon_empalme: number | null
+}
+export interface SafpAdjusted {
+  prices: SafpAdjustedPoint[]
+  events: SafpAdjustingEvent[]
+  splices: SafpSplice[]
+}
+
+export interface SafpCanje {
+  pred: string
+  succ: string
+  fec_lim: string
+  ratio_new: number
+  ratio_old: number
+  descrip: string
+  pred_en_parquet: boolean
+  succ_en_parquet: boolean
+  pred_ultimo: string | null
+  succ_primero: string | null
+  alias: boolean
+  renombre: boolean
+}
+
+export interface SafpAlias {
+  id: number
+  old_nemo: string
+  new_nemo: string
+  last_date: string
+  note: string | null
+  created_at: string
+  revoked_at: string | null
+}
+export interface SafpPriceSpike {
+  nemo: string
+  fecha: string
+  dias: number
+  precio_safp: number
+  precio_anterior: number
+  fecha_anterior: string
+  precio_siguiente: number
+  fecha_siguiente: string
+  salto: number
+  sugerido: number | null
+  motivo: string
+}
+export interface SafpPriceOverride {
+  id: number
+  nemo: string
+  fecha: string
+  action: 'replace' | 'exclude'
+  precio: number | null
+  precio_original: number | null
+  note: string | null
+  created_at: string
+  revoked_at: string | null
+}
+export interface SafpEndDateCandidate {
+  nemo: string
+  end_date: string
+  precio: number
+  dias_congelado: number
+  primer_dia: string
+}
+export interface SafpEndDate {
+  nemo: string
+  end_date: string
+  origin: string
+}
+export interface MonthlyReturn {
+  nemo: string
+  mes: string
+  retorno_total: number
+  fecha_ini: string
+  fecha_fin: string
+  precio_ini: number
+  precio_fin: number
+  n_dias: number
+  n_cambios: number
+  origen: string | null
+}
+export interface ReturnsSummary {
+  nemos: string[]
+  meses: string[]
+  filas: number
+  computed_at: string | null
+  next_run: string | null
+}
+export interface SafpRenameCandidate {
+  old_nemo: string
+  new_nemo: string
+  last_date: string
+  first_new: string
+  price_old: number
+  price_new: number
+  diff: number
+  confidence: 'alta' | 'media' | 'baja'
+  frozen_rows: number
+}
+
+export type QualityState = 'bien' | 'revisar' | 'detalle' | 'inactiva'
+export interface SafpQualityRow {
+  nemo: string
+  estado: QualityState
+  puntaje: number
+  registros: number
+  desde: string | null
+  hasta: string | null
+  razones: string[]
+  saltos_25: number
+  saltos_50: number
+  max_ret_dia: number | null
+  max_ret_5d: number | null
+  max_ret_5d_fecha: string | null
+  max_gap_dias: number | null
+  racha_repetida: number
+  repetido_al_final: number
+  eventos_aplicados: number
+  eventos_sin_aplicar: number
+  empalmes: number
+  top_saltos: { fecha: string; ret: number; antes: number; despues: number; tipo: 'pico' | 'escalon' }[]
 }
 
 export interface Job {
@@ -74,6 +259,7 @@ export interface DividendRow {
   dedup_seq: number
   source_file: string
   classification_source: string
+  excluded?: boolean
 }
 
 export interface DividendList {
@@ -90,6 +276,7 @@ export interface DividendCreate {
   declared_currency?: string
   declared_amount?: number
   paid_amount?: number
+  allow_duplicate?: boolean
 }
 
 export interface DividendFilters {
@@ -117,6 +304,12 @@ export interface CorporateActionRow {
   classification_source: string
   reviewed_at: string | null
   source_file: string
+  num_acc_ant?: number
+  num_acc_der?: number
+  num_acc_nue?: number
+  dedup_seq?: number
+  captured_at?: string | null
+  excluded?: boolean
 }
 
 export interface CorporateActionList {
@@ -129,6 +322,73 @@ export interface CorporateActionReviewRequest {
   ratio_new?: number
   ratio_old?: number
   counterparty_nemo?: string
+}
+
+export interface EvolutionLot {
+  key: string
+  ticker: string
+  osa_name: string
+  qty: number
+  fec_lim: string
+  fec_pago: string
+  descrip: string
+  ratio_new: number
+  ratio_old: number
+  ratio_source: string
+  strike: number | null
+  currency: string | null
+  strike_source: string | null
+  exercised: boolean
+  nemo: string
+  target?: string
+  itm?: boolean | null
+  price?: number | null
+  price_date?: string | null
+  auto_note?: string | null
+}
+
+export interface EvolutionRow {
+  date: string
+  ticker: string
+  kind: string
+  label: string
+  description: string
+  calculated: boolean
+  unavailable: boolean
+  delta_shares: Record<string, number>
+  delta_osa: number
+  delta_cash: Record<string, number>
+  holdings: Record<string, number>
+  osa: number
+  cash: Record<string, number>
+  notes: string[]
+  lot: EvolutionLot | null
+}
+
+export interface InvestmentEvolution {
+  ticker: string
+  start_date: string
+  initial_shares: number
+  tickers: string[]
+  currencies: string[]
+  rows: EvolutionRow[]
+  lots: EvolutionLot[]
+  final: { holdings: Record<string, number>; osa: number; cash: Record<string, number> }
+}
+
+export interface ManualRegistry {
+  version: number
+  generated_at: string
+  stocks: { nemo: string; start_date: string }[]
+  dividends: { nemo: string; fec_lim: string; descrip_vc: string; created: boolean; declared_currency: string | null; declared_amount: number | null; paid_amount: number | null }[]
+  corporate_actions: { nemo: string; fec_lim: string; descrip_vc: string; created: boolean; action_type: string; ratio_new: number | null; ratio_old: number | null; counterparty_nemo: string | null }[]
+  [section: string]: unknown
+}
+
+export interface ManualEntries {
+  stocks: { id: number; nemo: string; dividends: number; corporate_actions: number; prices: number }[]
+  dividends: { id: number; nemo: string; fec_lim: string; descrip_vc: string; declared_amount: number | null; declared_currency: string | null; paid_amount: number | null }[]
+  corporate_actions: { id: number; nemo: string; fec_lim: string; descrip_vc: string; action_type: string; counterparty_nemo: string | null; ratio_new: number | null; ratio_old: number | null }[]
 }
 
 export interface DividendOverride {
@@ -163,19 +423,257 @@ export interface RegressionResult {
   trades: import('./RegressionChart').Trade[]
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    headers: init?.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
-    ...init,
-  })
-  if (!res.ok) {
-    const detail = await res.text()
-    throw new Error(`${res.status} ${res.statusText}: ${detail}`)
+export interface EodhdExchange {
+  code: string
+  name: string | null
+  operating_mic: string | null
+  country: string | null
+  currency: string | null
+  country_iso2: string | null
+  country_iso3: string | null
+  first_seen_at: string
+  last_seen_at: string
+  removed_at: string | null
+  n_symbols: number
+  n_delisted: number
+  symbols_fetched_at: string | null
+}
+
+export interface EodhdSymbol {
+  exchange_code: string
+  code: string
+  name: string | null
+  country: string | null
+  exchange: string | null
+  currency: string | null
+  type: string | null
+  isin: string | null
+  delisted: boolean | null
+  first_seen_at: string
+  last_seen_at: string
+  removed_at: string | null
+}
+
+export interface EodhdRefreshResult {
+  fetched_at: string
+  exchange_code?: string
+  n_total: number
+  n_new: number
+  n_updated: number
+  n_removed: number
+  n_reappeared: number
+  n_delisted?: number | null
+}
+
+export interface EodhdEodCounts {
+  active: number
+  delisted: number
+  downloaded: number
+  with_data: number
+  with_invalid: number
+  active_pending: number
+  delisted_pending: number
+}
+
+export interface EodhdEodStatus {
+  exchange_code: string
+  code: string
+  name: string | null
+  delisted: boolean | null
+  fetched_at: string
+  ok_at: string | null
+  n_rows: number
+  first_date: string | null
+  last_date: string | null
+  error: string | null
+  n_invalid?: number | null
+}
+
+export type EodhdKind = 'eod' | 'div'
+
+export interface EodhdDividend {
+  date: string
+  seq: number
+  value: number | null
+  unadjusted_value: number | null
+  currency: string | null
+  declaration_date: string | null
+  record_date: string | null
+  payment_date: string | null
+  period: string | null
+  invalid: string[]
+  first_seen_at: string
+  last_seen_at: string
+  removed_at: string | null
+}
+
+export interface EodhdEodPrice {
+  date: string
+  open: number | null
+  high: number | null
+  low: number | null
+  close: number | null
+  adjusted_close: number | null
+  volume: number | null
+}
+
+export type EodhdBulkKind = 'eod' | 'dividends' | 'splits'
+
+export interface EodhdBulkBody {
+  exchange_code: string
+  start: string
+  end?: string | null
+  kinds: EodhdBulkKind[]
+  skip_downloaded: boolean
+  use_calendar: boolean
+}
+
+export interface EodhdBulkPlan {
+  calendar: string
+  n_days: number
+  first_day: string | null
+  last_day: string | null
+  kinds: EodhdBulkKind[]
+  n_requests: number
+  n_skipped: number
+  n_calls: number
+  minutes: number
+}
+
+export interface EodhdBulkStatus {
+  exchange_code: string
+  kind: EodhdBulkKind
+  date: string
+  fetched_at: string
+  ok_at: string | null
+  n_rows: number
+  n_new: number
+  error: string | null
+}
+
+export interface EodhdQuota {
+  used: number
+  daily_limit: number
+  extra_limit: number
+  remaining: number
+  date: string | null
+  renewed: boolean // ya pasó la medianoche GMT y EODHD aún muestra el contador del día anterior
+  counter_date: string | null
+  next_reset: string // ISO, próxima medianoche GMT
+}
+
+export interface EodhdSplit {
+  exchange_code: string
+  code: string
+  date: string
+  split: string | null
+  ratio_new: number | null
+  ratio_old: number | null
+  first_seen_at: string
+}
+
+export interface EodhdFetch extends EodhdRefreshResult {
+  id: number
+  kind: 'exchanges' | 'symbols'
+  exchange_code: string | null
+}
+
+// Peticiones en curso (para el cursor de espera y la ruedita). Las consultas periódicas de progreso se piden
+// con `quiet` y no cuentan, para que el cursor no parpadee durante una descarga larga.
+let inflight = 0
+const busyListeners = new Set<(n: number) => void>()
+export function onBusyChange(fn: (n: number) => void): () => void {
+  busyListeners.add(fn)
+  return () => { busyListeners.delete(fn) }
+}
+const setInflight = (d: number) => {
+  inflight += d
+  busyListeners.forEach((fn) => fn(inflight))
+}
+
+async function request<T>(path: string, init?: RequestInit, quiet = false): Promise<T> {
+  if (!quiet) setInflight(1)
+  try {
+    const res = await fetch(`/api${path}`, {
+      headers: init?.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
+      ...init,
+    })
+    if (!res.ok) {
+      const detail = await res.text()
+      throw new Error(`${res.status} ${res.statusText}: ${detail}`)
+    }
+    return (await res.json()) as T
+  } finally {
+    if (!quiet) setInflight(-1)
   }
-  return res.json() as Promise<T>
 }
 
 export const api = {
+  eodhdExchanges() {
+    return request<EodhdExchange[]>('/eodhd/exchanges')
+  },
+  eodhdRefreshExchanges() {
+    return request<EodhdRefreshResult>('/eodhd/exchanges/refresh', { method: 'POST' })
+  },
+  eodhdRefreshSymbols(code: string) {
+    return request<EodhdRefreshResult>(`/eodhd/exchanges/${encodeURIComponent(code)}/symbols/refresh`, { method: 'POST' })
+  },
+  eodhdSymbols(params: { exchange?: string; q?: string; type?: string; include_removed?: boolean; status?: '' | 'active' | 'delisted' | 'unknown'; limit?: number; offset?: number }) {
+    const qs = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '' && v !== false) qs.set(k, String(v))
+    return request<{ total: number; rows: EodhdSymbol[]; types: string[] }>(`/eodhd/symbols?${qs}`)
+  },
+  eodhdDownload(kind: EodhdKind, body: { exchange_code: string; codes?: string[]; scope?: 'active' | 'delisted' | 'all'; skip_downloaded?: boolean }) {
+    return request<{ job_id: string; n_tickers: number }>(`/eodhd/${kind}/download`, { method: 'POST', body: JSON.stringify(body) })
+  },
+  eodhdCancel(kind: EodhdKind, jobId: string) {
+    return request<{ ok: boolean }>(`/eodhd/${kind}/jobs/${jobId}/cancel`, { method: 'POST' })
+  },
+  eodhdCurrentJob(kind: EodhdKind) {
+    return request<{ job_id: string | null }>(`/eodhd/${kind}/current-job`)
+  },
+  eodhdCounts(kind: EodhdKind, exchange: string, quiet = false) {
+    return request<EodhdEodCounts>(`/eodhd/${kind}/counts?exchange=${encodeURIComponent(exchange)}`, undefined, quiet)
+  },
+  eodhdStatus(kind: EodhdKind, params: { exchange: string; q?: string; only_errors?: boolean; with_data?: boolean; only_invalid?: boolean; limit?: number; offset?: number }, quiet = false) {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '' && v !== false) qs.set(k, String(v)) })
+    return request<{ total: number; rows: EodhdEodStatus[] }>(`/eodhd/${kind}/status?${qs}`, undefined, quiet)
+  },
+  eodhdDividends(exchange: string, code: string) {
+    return request<EodhdDividend[]>(`/eodhd/div/dividends?exchange=${encodeURIComponent(exchange)}&code=${encodeURIComponent(code)}`)
+  },
+  eodhdEodPrices(exchange: string, code: string, limit = 30) {
+    return request<EodhdEodPrice[]>(`/eodhd/eod/prices?exchange=${encodeURIComponent(exchange)}&code=${encodeURIComponent(code)}&limit=${limit}`)
+  },
+  eodhdBulkPlan(body: EodhdBulkBody, quiet = false) {
+    return request<EodhdBulkPlan>('/eodhd/bulk/plan', { method: 'POST', body: JSON.stringify(body) }, quiet)
+  },
+  eodhdBulkDownload(body: EodhdBulkBody) {
+    return request<{ job_id: string; n_requests: number; n_calls: number }>('/eodhd/bulk/download', { method: 'POST', body: JSON.stringify(body) })
+  },
+  eodhdBulkCancel(jobId: string) {
+    return request<{ ok: boolean }>(`/eodhd/bulk/jobs/${jobId}/cancel`, { method: 'POST' })
+  },
+  eodhdBulkCurrentJob() {
+    return request<{ job_id: string | null }>('/eodhd/bulk/current-job')
+  },
+  eodhdBulkStatus(params: { exchange: string; kind?: string; only_errors?: boolean; limit?: number; offset?: number }, quiet = false) {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '' && v !== false) qs.set(k, String(v)) })
+    return request<{ total: number; summary: { kind: EodhdBulkKind; n_days: number; first: string; last: string }[]; rows: EodhdBulkStatus[] }>(`/eodhd/bulk/status?${qs}`, undefined, quiet)
+  },
+  eodhdQuota(quiet = false) {
+    return request<EodhdQuota>('/eodhd/quota', undefined, quiet)
+  },
+  eodhdSplits(params: { exchange: string; q?: string; limit?: number; offset?: number }) {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') qs.set(k, String(v)) })
+    return request<{ total: number; rows: EodhdSplit[] }>(`/eodhd/splits?${qs}`)
+  },
+  eodhdFetches() {
+    return request<EodhdFetch[]>('/eodhd/fetches')
+  },
   listDocuments(params: { status?: DocumentStatus; source?: DocumentSource } = {}) {
     const qs = new URLSearchParams(params as Record<string, string>).toString()
     return request<Document[]>(`/documents${qs ? `?${qs}` : ''}`)
@@ -190,12 +688,87 @@ export const api = {
     return request<Document>('/documents/upload', { method: 'POST', body: form })
   },
 
+  safpStatus() {
+    return request<SafpStatus>('/safp/status')
+  },
+  safpAccNemos() {
+    return request<string[]>('/safp/acc/nemos')
+  },
+  safpAccCanjes() {
+    return request<SafpCanje[]>('/safp/acc/canjes')
+  },
+  safpAccPrices(nemo: string) {
+    return request<SafpPricePoint[]>(`/safp/acc/${encodeURIComponent(nemo)}/prices`)
+  },
+  safpAccPricesAdjusted(nemo: string) {
+    return request<SafpAdjusted>(`/safp/acc/${encodeURIComponent(nemo)}/prices-adjusted`)
+  },
+  safpAliases() {
+    return request<SafpAlias[]>('/safp/acc/aliases')
+  },
+  safpAliasCandidates() {
+    return request<SafpRenameCandidate[]>('/safp/acc/alias-candidates')
+  },
+  safpAliasCreate(body: { old_nemo: string; new_nemo: string; last_date?: string; note?: string }) {
+    return request<SafpAlias>('/safp/acc/aliases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  },
+  safpAliasRevoke(id: number) {
+    return request<SafpAlias>(`/safp/acc/aliases/${id}/revoke`, { method: 'POST' })
+  },
+  returnsSummary() {
+    return request<ReturnsSummary>('/returns/monthly/summary')
+  },
+  returnsByNemo(nemo: string) {
+    return request<MonthlyReturn[]>(`/returns/monthly/by-nemo/${encodeURIComponent(nemo)}`)
+  },
+  returnsByYear(year: number) {
+    return request<MonthlyReturn[]>(`/returns/monthly/by-year/${year}`)
+  },
+  returnsByMonth(mes: string) {
+    return request<MonthlyReturn[]>(`/returns/monthly/by-month/${mes}`)
+  },
+  returnsExtremes(umbral: number, soloConCambios: boolean) {
+    return request<MonthlyReturn[]>(`/returns/monthly/extremes?umbral=${umbral}&solo_con_cambios=${soloConCambios}`)
+  },
+  returnsRebuild() {
+    return request<{ job_id: string }>('/returns/monthly/rebuild', { method: 'POST' })
+  },
+  safpPriceSpikes(refresh = false) {
+    return request<SafpPriceSpike[]>(`/safp/acc/price-spikes${refresh ? '?refresh=true' : ''}`)
+  },
+  safpPriceOverrides() {
+    return request<SafpPriceOverride[]>('/safp/acc/price-overrides')
+  },
+  safpPriceOverrideSet(body: { nemo: string; fecha: string; action: 'replace' | 'exclude'; precio?: number; note?: string }) {
+    return request<SafpPriceOverride>('/safp/acc/price-overrides', { method: 'POST', body: JSON.stringify(body) })
+  },
+  safpPriceOverrideRevoke(id: number) {
+    return request<SafpPriceOverride>(`/safp/acc/price-overrides/${id}/revoke`, { method: 'POST' })
+  },
+  safpEndDateCandidates() {
+    return request<SafpEndDateCandidate[]>('/safp/acc/end-date-candidates')
+  },
+  safpEndDates() {
+    return request<SafpEndDate[]>('/safp/acc/end-dates')
+  },
+  safpEndDateSet(body: { nemo: string; end_date: string; note?: string }) {
+    return request<SafpEndDate>('/safp/acc/end-dates', { method: 'POST', body: JSON.stringify(body) })
+  },
+  safpEndDateClear(nemo: string) {
+    return request<SafpEndDate>(`/safp/acc/end-dates/${encodeURIComponent(nemo)}/clear`, { method: 'POST' })
+  },
+  safpAccQuality(refresh = false) {
+    return request<{ computed_at: string; rows: SafpQualityRow[] }>(`/safp/acc/quality${refresh ? '?refresh=true' : ''}`)
+  },
+  safpRun() {
+    return request<{ job_id: string }>('/safp/run', { method: 'POST' })
+  },
   listJobs(params: { status?: JobStatus; type?: JobType } = {}) {
     const qs = new URLSearchParams(params as Record<string, string>).toString()
     return request<Job[]>(`/jobs${qs ? `?${qs}` : ''}`)
   },
   getJob(id: string) {
-    return request<Job>(`/jobs/${id}`)
+    return request<Job>(`/jobs/${id}`, undefined, true) // consulta periódica: no activa el cursor de espera
   },
 
   triggerDownload(startDate: string, endDate: string) {
@@ -244,6 +817,9 @@ export const api = {
   createDividend(body: DividendCreate) {
     return request<DividendRow>('/dividends', { method: 'POST', body: JSON.stringify(body) })
   },
+  listDividendStocks() {
+    return request<string[]>('/dividends/stocks')
+  },
   listCorporateActions(params: { nemo?: string; action_type?: string; pending_only?: boolean; limit?: number; offset?: number } = {}) {
     const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== '')
     const qs = new URLSearchParams(Object.fromEntries(entries.map(([k, v]) => [k, String(v)]))).toString()
@@ -254,6 +830,62 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     })
+  },
+  createCorporateAction(body: {
+    nemo: string
+    action_type: string
+    descrip_vc: string
+    fec_lim: string
+    fec_pago?: string
+    legs: { counterparty_nemo: string; ratio_new: number; ratio_old: number }[]
+    note?: string
+    allow_duplicate?: boolean
+  }) {
+    return request<CorporateActionRow[]>('/dividends/corporate-actions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+  investmentEvolution(body: {
+    nemo: string
+    shares: number
+    start_date: string
+    end_date?: string
+    exercise: string[]
+    skip?: string[]
+    auto_exercise?: boolean
+  }) {
+    return request<InvestmentEvolution>('/dividends/investment-evolution', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+  setRightsTerms(body: {
+    nemo: string
+    fec_lim: string
+    descrip: string
+    strike_price?: number
+    strike_currency?: string
+    ratio_new?: number
+    ratio_old?: number
+    note?: string
+  }) {
+    return request<unknown>('/dividends/rights-terms', { method: 'PUT', body: JSON.stringify(body) })
+  },
+  createStock(body: { nemo: string; start_date?: string; note?: string }) {
+    return request<{ id: number; nemo: string; origin: string }>('/dividends/stocks', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+  manualEntries() {
+    return request<ManualEntries>('/dividends/manual-entries')
+  },
+  deleteManual(kind: 'dividends' | 'corporate-actions' | 'stocks', id: number) {
+    return request<{ deleted: boolean }>(`/dividends/manual/${kind}/${id}`, { method: 'DELETE' })
+  },
+  manualRegistry() {
+    return request<ManualRegistry>('/dividends/manual-registry')
   },
   listDividendOverrides() {
     return request<DividendOverride[]>('/dividends/overrides')

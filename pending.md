@@ -1,51 +1,193 @@
-# Pending — pick up here tomorrow
+# Pendientes — retomar aquí
 
-Session ended 2026-07-13. Full details/history in `current_developmentplan.md`
-(this file is just the short "what's left" pointer).
+Actualizado: 2026-11-27. Resumen del proyecto: `project_summary.md`. Detalle y registro de cambios de
+dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un asistente: `continueprompt.md`.
 
-## State right now
+## Estado al cierre (2026-11-27)
 
-- Branch `adddividend`, **nothing committed yet** — all changes below are
-  sitting uncommitted in the working tree.
-- Dev stack (tmux session `mdhub-verify`: Postgres/pgweb + FastAPI :8000 +
-  Vite :5173) may still be running — check with `tmux ls`; if not, restart
-  with `./startverification.sh`.
-- New **Dividends** tab is built and verified (tests pass, build/lint clean,
-  live smoke-tested through the Vite proxy). Not yet looked at in an actual
-  browser window, and not yet used for real work.
+- Ramas: ver `RAMAS.md`. `adddividend` quedó commiteada el 2026-12-02 (dividendos, precios SAFP, retornos,
+  EODHD); el trabajo nuevo va en `fundamental` (datos fundamentales de las compañías).
+- Arranque: `./start.sh` (una ventana tmux con 5 paneles: postgres, pgweb, backend, frontend, shell).
+  Parada: `./end.sh`. Si al arrancar aparece "no space for new pane", agrandar la terminal.
+- Migración actual: `d8f4b2c6e0a3` (`alembic upgrade head`).
 
-## Uncommitted files
+### Datos al 2026-11-27
 
-```
- M app/api/schemas.py
- M app/main.py
- M web/src/App.tsx
- M web/src/index.css
- M web/src/lib/api.ts
-?? app/api/dividends.py
-?? app/tests/test_api_dividends.py
-?? web/src/lib/DividendTimeline.tsx
-?? web/src/pages/DividendsPage.tsx
-?? current_developmentplan.md
-```
+| Qué | Cantidad |
+|---|---|
+| Dividendos | 12.727 |
+| Acciones corporativas | 1.167 (14 `manual_review`) |
+| Alias de nombre vigentes (`nemo_alias`) | 34 (último: #38 BICECORP → BICE) |
+| Precios corregidos vigentes (`price_override`) | 1 (PUCOBRE-C 2002-05-30 = 268,86) |
+| Fechas de término (`stocks.end_date`) | 0 |
+| Retornos mensuales (`safp_monthly_return`) | 270 acciones, 65.175 meses, hasta 2026-10 |
+| Registro de cambios | 736 |
 
-## Next steps (pick one or do in order)
+## Hecho 2026-11-25 a 27 (precios SAFP y retornos)
 
-1. **Visually check the Dividends tab in a real browser** — open
-   http://localhost:5173, click Dividends, pick a ticker (e.g. FALABELLA, 74
-   payments) and confirm the timeline chart + special-cases table look right,
-   including at a narrow window width.
-2. **Commit the work** — nothing has been committed yet; do this once you're
-   happy with what you see.
-3. **Use the new UI to resolve the 50 pending special cases** in the real
-   data: 3 `manual_review` corporate actions + 47 unresolved counterparty
-   tickers (equity conversions like ENERSIS→ENELAM/ENELCHILE, renames like
-   LAN→LTM). This is the actual payoff of building the feature.
+- **Retornos mensuales** (retorno total: acciones corporativas + dividendos reinvertidos), tabla
+  `safp_monthly_return`, job `monthly_returns` programado (`30 7 1-5 * *`), pestaña **Retornos** (por acción,
+  por año, por mes, extremos). Una sola serie por papel (la vigente); se excluyen las que nunca se movieron.
+- **Fechas de término** (pestaña Términos) para acciones que dejan de transarse.
+- **Precios corregidos** (`price_override`, pestaña Precios corregidos): reemplazar o excluir un día sin tocar
+  el parquet SAFP; detector de picos. Todas las lecturas SAFP pasan por `app/store/safp_prices.py`.
+- Ajuste de precios: salto de split en dos días (precio intermedio malo) y **divisiones/spinoff** (valor de la
+  sociedad nueva a su primer precio; no se aplica si el precio de la madre no cae lo esperado). GASCO 2016 ok.
+- Cargado: alias MULTIFOODS→MULTI X, PUCOBRE-A→PUCOBRE, BICECORP→BICE; split MELON 51,97×1 (2011-05-26).
+- Skill `/revisar-extremos` (`.claude/skills/revisar-extremos/`) + `scripts/extremos_contexto.py`.
 
-## Not blocking, just noted
+## Hecho 2026-12-01 (EODHD)
 
-- `startverification.sh`/`closeverification.sh` were reviewed — no changes
-  needed for the dividends work (they only manage infra: Postgres, FastAPI
-  process, Vite process — agnostic to routes/tabs). One pre-existing,
-  unrelated gap: neither script runs `alembic upgrade head`; only matters on
-  a fresh database.
+- Pestañas en dos filas (Dividendos / Precios). Nueva pestaña **EODHD**: esquema `eodhd` (migración
+  `e1a5c7d9b3f2`) con `exchange`, `symbol` y `fetch_log`. Se baja solo con botón: "Actualizar bolsas" y
+  "Descargar tickers" por bolsa. `first_seen_at` / `last_seen_at` (fecha del botón) / `removed_at` (si deja
+  de venir; se limpia si reaparece). Respuesta vacía = no cambia nada. Token solo en backend.
+- Flag `delisted` en `eodhd.symbol` (migración `f2b6d8e0c4a1`): "Descargar" hace 2 llamadas (vigentes y
+  `delisted=1`). Al 2026-12-01: SN 146 vigentes + 162 deslistados; US 50.371 + 60.514.
+- Ojo: EODHD lista AESANDES de SN como deslistado, con último precio 2024-04-17 (punto 6: candidato a fecha
+  de término; SAFP lo sigue publicando congelado).
+- Pestañas en tres filas; la tercera es EODHD: **Listas** y **Descarga**. Descarga = precios diarios, historia
+  completa (`/api/eod/TICKER.BOLSA`), en `eodhd.eod_price` (upsert, no se borra) + estado por ticker en
+  `eodhd.eod_download`. Job `eodhd_eod` (uno a la vez, con "Detener"; el runner ahora respeta `cancelled`).
+  Por consola: `scripts/eodhd_eod.py`. Probado: SN CMPC/BCI/AESANDES, US MCD (OHLCV igual al ejemplo de EODHD)
+  y 3 deslistados de SN (cancelación). Falta: bajar el resto; US completo es grande (~110 mil llamadas).
+- Límite EODHD 1000 llamadas/min: limitador de ventana móvil compartido por todo el backend
+  (`eodhd_max_requests_per_minute = 950`, en `.env` se puede cambiar), 16 hilos (`eodhd_eod_workers`), 429 =
+  esperar la ventana y reintentar. Guardado con `execute_values` (0,5 s por 7.500 filas). Medido: 12 tickers
+  de SN en ~6 s. El script de consola tiene su propio contador: no correrlo junto con una descarga del backend.
+  Log de jobs ahora atómico (antes se perdían líneas con varios hilos).
+- Pestaña EODHD › **Descarga dividendos** (la de precios pasa a llamarse *Descarga precios*):
+  `/api/div/TICKER.BOLSA` va a `eodhd.dividend`, con PK (bolsa, ticker, fecha ex, seq). seq separa dos
+  dividendos con la misma fecha ex. Hay `first_seen_at`, `last_seen_at` y `removed_at`: lo que deja de venir
+  se marca, no se borra. El estado por ticker va en `eodhd.div_download`. Migración `b5d1f3a7c9e2`, job
+  `eodhd_div`, rutas `/api/eodhd/{eod|div}/…` y el mismo motor que los precios (`download_many(kind=…)`).
+  Por consola: `scripts/eodhd_eod.py --div`.
+  - Probado con SN: CMPC 80, BCI 30, AESANDES 64, FALABELLA 54 y SQM-B 60 dividendos. Repetir la descarga
+    no duplicó nada. Un ticker inexistente se rechaza con 400.
+  - El usuario bajó SN completo: 308 tickers, 237 con dividendos, 8.197 dividendos.
+- Regla automática del valor de relleno `99999.99999`:
+  - Se aplica sobre el valor exacto, no con un umbral.
+  - Se guarda tal cual. Al leer queda como NULL: en la API (`invalid`) y en la vista `eodhd.dividend_clean`
+    (migración `c7e3a9b1d5f4`).
+  - Hay un filtro "solo con montos inválidos" y una columna Inválidos.
+  - En SN son 8 tickers y 82 montos (70 de ellos también sin ajustar): IVVCL 32, ESTACIONAM 23, IYWCL 13,
+    ITAUCL 7, SPORTING 3, HIPICO 2, CFIIMDLAT 1, CFIFALCTAC 1.
+  - Aparte: el "sin ajustar" de ITAUCL antes de 2024 viene en la base de acciones actual (×~4.170). Si hace
+    falta, se resuelve con un override; por ahora no se hizo nada.
+
+- Pestaña EODHD › **Descarga bulk (por día)**:
+  - `eod-bulk-last-day` con los tipos eod, dividends y splits, para un día o un rango, con calendario
+    `exchange_calendars` (dependencia nueva): US = XNYS, SN = XSGO, el resto de lunes a viernes.
+  - Destino: eod_price, dividend (conserva el `value` ajustado salvo el relleno 99999) y la tabla nueva
+    `eodhd.split`. Estado en `eodhd.bulk_download`. Migración `d8f4b2c6e0a3`, job `eodhd_bulk`, endpoint de
+    cuota `/api/eodhd/quota`.
+  - Medido: cada consulta cobra 100 llamadas, también un sábado vacío. `/api/user` no cobra.
+  - Probado con US 2026-11-27: 49.370 precios (solo 2 nuevos; MCD igual que por ticker), 353 dividendos y
+    8 splits, 300 llamadas exactas.
+  - Costo de historia completa: 27 años son unos 6.800 días × 3 tipos × 100 ≈ 2 millones de llamadas, unos
+    20 días de cuota. Por ticker cuesta mucho menos; el bulk conviene para mantener al día.
+
+## Pendientes de precios y retornos (en orden sugerido)
+
+1. ~~Cargar split D&S 4×1~~ **Hecho 2026-12-01**: forward_split 4:1, fec_lim 2004-12-03, cargado en `WMTCL` (id 8747;
+   `D&S` no existe en `stocks` y es alias #25 de WMTCL). Dic-2004 pasó de −74,2 % a +3,3 %.
+2. **Saltos fuertes sin evento** (buscar en CMF hechos esenciales): INDIVER dic-2014 (×0,018), INFODEMA dic-2020
+   (×0,025), COPEFRUT may-2003 (×12), PUCOBRE-C dic-2008/abr-2011 (×8), INDISA may-2004 (×8,4), COVADONGA
+   sep-2026 (×21), IPAL mar-2026 (×24,6), COCHRANE nov-2005 (×0,11), TERRANOVA may-2004 (×0,21), MELON mar-2010.
+3. **Picos sospechosos** (pestaña Precios corregidos): NAVIERA 2004-08-23, CTC-B 2004-08-27, SQM-A 2018-12-04
+   probablemente malos; CONOSUR jun-2004 y MELON abr-2014 parecen acción corporativa faltante.
+4. **Emisiones de pago no se ajustan** (LTM 2022, IACSA 2012, EDELPA 2022, CIC 2005, CRUZADOS 2025…) ni
+   dividendos en especie (Madeco→INVEXANS 2013) ni fusiones (CGE 2016): siguen apareciendo como extremos.
+   Decidir si ajustarlas (valor del derecho / acción entregada).
+5. NITRATOS 2026-03-16: reparto de POTASIOS-A no aplicado (el precio no cayó); falta la pata POTASIOS-B.
+6. AESANDES congelado en 87,4358 todo 2026: candidato a fecha de término.
+7. AGUAS/EMOS alias cruzados (#26, #27): **los revisa el usuario**, no tocar.
+8. Detector de renombres: `START_SLACK_DAYS = 7` no detectó MULTIFOODS ni PUCOBRE-A; BICE no se detecta porque
+   el nemo nuevo tenía precios viejos congelados. Ofrecido subir a ~15 días (sin respuesta).
+9. Ofrecidos sin respuesta: botón "No es renombre", tooltips en Extremos, botón "revisado, es correcto" en
+   extremos, buscar BICECORP en Retornos lleve a BICE, relajar `NEMO_PATTERN` en la extensión (proyecto fedivbs).
+10. Dividendos: TATTERSALL 2022-04-28 no aplicado (monto ≥ 50 % del precio); 4 nemos sin captura (ISANPA,
+    LAFARGE CL, SM UNIMARC, SUD AMER-A); 12 capturas vacías; HF-A/HF-B 2024-05-11 monto US$ 0,00000008171
+    (fx_pending, hace fallar `test_extract_no_fx_pending_in_todays_archive`).
+11. Pruebas que fallan sin relación: `test_extract_reconciles_total_row_count` (6.052 fijo) y
+    `test_delete_manual_rows_and_stock_with_audit_and_guards` (intermitente, `_log_types` sin orden).
+
+## Historial anterior (2026-11-18)
+
+- Migración de entonces: `e7b2c4d9a1f6`.
+
+## Datos (base `mdhub`)
+
+| Qué | Cantidad |
+|---|---|
+| Dividendos (filas en tabla) | 9.801 (9.782 visibles; 19 excluidas) |
+| Dividendos revisados a mano (`manual`) | 550 |
+| Acciones corporativas (filas en tabla) | 815 (813 visibles; 2 excluidas) |
+| Acciones corporativas `manual_review` | 8 |
+| Casos especiales pendientes (vista web) | 102 |
+| Registro de cambios (`dividend_change_log`) | 593 |
+| Exclusiones de filas (`row_classification_override`) | 21 |
+| Overrides de acciones (`corporate_action_override`) | 10 |
+| Overrides de dividendos (`dividend_override`) | 0 |
+| Capturas vacías (`dividend_source_empty`) | 39 tickers |
+| Tickers en `stocks` | 377 (179 con dividendos o acciones) |
+
+## Hecho en esta sesión
+
+- Revisión manual desde `manual_overrides/`: 550 tipos (PROV → provisorio, DEF → definitivo) y
+  4 monedas/montos CLP.
+- SM-CHILE: pagos en acciones pasan a acciones corporativas (`stock_dividend_inkind`, contraparte
+  CHILE); 19 filas de dividendos excluidas; 1 override de contraparte (2007-05-04).
+- Regla unificada para pagos en acciones: origen / acción entregada / cantidad por acción.
+- Endpoints de revisión por fila: `PATCH /api/dividends/{id}/tipo`, `/currency`, `/declared-amount`;
+  exclusiones: `POST /api/dividends/row-overrides`.
+- Exportaciones CSV con `id` de dividendo; `/mr/` para dividendos (`generico` + manual) y acciones.
+- Pestaña **By stock** (dividendos y acciones de una compañía, todos los campos).
+- Tooltip del gráfico: monto pagado en CLP, declarado en su moneda.
+- `start.sh` / `end.sh`; `scripts/job_report.py` para jobs huérfanos.
+
+## Hecho después (2026-11-18, detalle en el changelog, secciones 13 a 18)
+
+- Casos especiales ya no cuentan filas excluidas; Resolve audita y puede vaciar la contraparte.
+- Botón Add row (alta manual de acciones corporativas) y `POST /api/dividends/stocks` (tickers a mano, CHILE-OSA creado).
+- OSA de BCI (ids 25, 31, 35) y CHILE (86, 88, 91) completadas.
+- Registro manual (`manual_overrides/manual_registry.json`) con exportador/importador y migración corregida para
+  bases vacías. Verificado en una base de prueba; falta probarlo en otro computador.
+- Pestaña **Evolución inversión** (calculadora de acciones, OSA y caja) y tabla `rights_issue_terms_override`
+  (migración `e7b2c4d9a1f6`). Revisarla en el navegador; ver changelog, sección 19.
+- Por decidir/aplicar: FASA 2180 (borrar contraparte `NUEVA`, es un split 10 por 1) y comprobar HF 2199 (HF-A 1 / 1).
+
+## Pendientes, en orden sugerido
+
+1. **Revisar en el navegador** la pestaña By stock y el tooltip de CMPC 2021-09-24
+   (solo se verificó con build y API, no visualmente).
+2. **Casos especiales: 102 pendientes.** Resolver en la pestaña Dividends (8 `manual_review` +
+   contrapartes sin acción conocida). Usar `row-overrides` o overrides por descripción según el caso.
+3. **Calidad, decisiones abiertas:**
+   - COPEC 2017-12-15 `DIVIDENDO DEF 34 US$ 0,,099326`: monto declarado vacío (probable 0,099326).
+   - CMPC 1977-03-04 `DIV.OPT. … LIB.`: ¿optativo o acción liberada?
+   - Acciones 2007 SM-CHILE B/D/E: resuelto con override (CHILE).
+4. **Commit** de la rama `adddividend` cuando el usuario lo apruebe (no hacerlo sin confirmación).
+5. **Bug de carga:** `tipo_id` no se actualiza en filas ya cargadas (`app/store/dividendos_loader.py`,
+   lista de columnas excluidas del upsert). Un cambio del clasificador no llega a filas existentes.
+6. **Vista previa de carga (dry-run)** antes de escribir. No construida.
+7. **Trabajos huérfanos:** 2 jobs (`download_range` 2026-07-09 y `process_pending` 2026-07-06) siguen
+   `running` en la base. Decidir si al arrancar el backend se marcan `failed` ("interrupted by restart").
+8. **Capturas:**
+   - 39 tickers con respuesta vacía (ver `dividend_source_empty`): recapturar si hay otra fuente.
+   - ORO BLANCO está en `fedivbs/lista.csv` pero no tiene archivo.
+   - 198 tickers en `stocks` sin datos de dividendos: construir cola de captura (sin ETFs CFI… ni `-OSA`).
+9. **Prueba desactualizada:** `test_extract_reconciles_total_row_count` espera 6.052 filas (snapshot de 86
+   archivos). Ajustar a la cifra actual o hacerla independiente de los datos.
+10. **Edición en la interfaz:** tipo, moneda, monto y exclusión por fila solo existen por API.
+11. **Probar `start.sh` en una terminal real** (la última prueba fue sin adjuntar) y revisar que el
+    layout de 5 paneles se vea bien.
+
+## No bloqueante
+
+- `startverification.sh` / `closeverification.sh` usan la sesión tmux `mdhub-verify`; `start.sh` usa `mdhub`.
+  Conviene retirar los antiguos.
+- Las capturas de la extensión y la base no se contrastan con otra fuente (CMF). La calidad depende de la
+  página de Bolsa de Santiago.
+
+- [hecho] Cuota EODHD: se considera renovada a medianoche GMT aunque `/api/user` muestre el contador del día anterior (campos `renewed`, `counter_date`, `next_reset`; prueba `test_quota_renewed_after_midnight_gmt`).

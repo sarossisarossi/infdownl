@@ -54,15 +54,34 @@ body {
 
 nav.tabs {
   display: flex;
-  gap: 0.5rem;
+  flex-direction: column;
   border-bottom: 1px solid var(--border);
   margin-bottom: 1.5rem;
+}
+
+nav.tabs .tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+nav.tabs .tab-row + .tab-row {
+  border-top: 1px dashed var(--border);
+}
+
+nav.tabs .tab-row-title {
+  width: 5.5rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.6;
 }
 
 nav.tabs button {
   background: none;
   border: none;
-  padding: 0.6rem 1rem;
+  padding: 0.5rem 0.55rem;
   cursor: pointer;
   font-size: 0.95rem;
   border-bottom: 2px solid transparent;
@@ -293,4 +312,56 @@ pre.log {
   width: 10px;
   height: 10px;
   border-radius: 2px;
+}
+
+/* Fechas y códigos que no deben partirse en varias líneas */
+.nowrap {
+  white-space: nowrap;
+}
+
+.scroll-box {
+  overflow: auto;
+  max-height: 34rem;
+}
+
+.scroll-box thead th {
+  position: sticky;
+  top: 0;
+  background: Canvas;
+}
+
+/* Espera: cursor y ruedita mientras hay peticiones al backend en curso */
+body.busy,
+body.busy * {
+  cursor: progress !important;
+}
+
+.spinner {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -0.1em;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.busy-indicator {
+  position: fixed;
+  top: 0.75rem;
+  right: 1rem;
+  z-index: 1000;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-alt);
+  font-size: 0.85rem;
+  opacity: 0.9;
 }

@@ -144,9 +144,13 @@ export function DividendTimeline({ rows }: { rows: DividendRow[] }) {
       {hovered && (
         <div className="chart-tooltip" style={{ [tooltipOnRight ? 'right' : 'left']: '1rem' } as React.CSSProperties}>
           <div className="chart-tooltip-date">
-            <strong>{formatNumber(hovered.paid_amount as number)}</strong>
-            {hovered.declared_currency ? ` ${hovered.declared_currency}` : ''} per share
+            <strong>{formatNumber(hovered.paid_amount as number)} CLP</strong> per share (pagado)
           </div>
+          {hovered.declared_amount != null && (
+            <div className="muted">
+              {formatNumber(hovered.declared_amount)} {hovered.declared_currency ?? ''} per share (declarado)
+            </div>
+          )}
           <div>{hovered.fec_lim}</div>
           <div className="muted">
             {hovered.tipo} — {hovered.descrip_vc}

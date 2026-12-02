@@ -6,3 +6,8 @@ web/node_modules/
 web/dist/
 *.egg-info/
 .pytest_cache/
+data/
+
+# Descargas SAFP (datos, no código)
+preciosSafp/
+logs_safp*.txt

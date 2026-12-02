@@ -1,0 +1,79 @@
+Ticker,Fec. límite,Type,Ratio,Counterparty,Description,
+OXIQUIM,2015-02-27,merger,1 × 1,SINTEX unknown ticker,CANJE FUSION 1 OXIQUIM X 1 SINTEX,Resolve Add row
+MELON,2015-02-20,spinoff,1 × 1,STABARBARA unknown ticker,DIVISION SOC 1 STABARBARA X 1 MELON,Resolve Add row
+CUPRUM,2015-01-05,merger,711.57995748 × 1,EXCUPRUM unknown ticker,"CA FUS 711,57995748 CUPRUM X 1 EXCUPRUM",Resolve Add row
+TECHPACK,2014-07-07,reverse_split,1 × 100,NUEVA unknown ticker,CANJE 1 NUEVA X 100 ANTIGUA,Resolve Add row
+ESVAL-A,2014-05-02,merger,1 × 1,EXESVAL-A unknown ticker,CANJE FUSION 1 EXESVAL-A X 1 ESVAL-A,Resolve Add row
+FASA,2013-09-16,forward_split,10 × 1,NUEVA unknown ticker,CANJE 10 NUEVA X 1 ANTIGUA,Resolve Add row
+INVEXANS,2013-08-13,stock_dividend_inkind,1 × 1,MADECO unknown ticker,DIV 1 INVEXANS X 1 MADECO,Resolve Add row
+CMPC,2011-09-16,forward_split,10 × 1,NUEVA unknown ticker,CANJE 10 NUEVA X 1 ANTIGUA,Resolve Add row
+EMEL,2011-05-13,spinoff,1 × 1,"EMELNORTE,1EMELSUR Y 1EMELATACAMA unknown ticker","DIVISION 1 EMEL X 1EMELNORTE,1EMELSUR Y 1EMELATACAMA",Resolve Add row
+EMELAT,2010-12-09,spinoff,1 × 1,EMELATINV Y 1 EMELATDIST unknown ticker,DIVISION 1 EMELAT X 1 EMELATINV y 1 EMELATDIST,Resolve Add row
+BESALCO,2009-07-27,forward_split,15 × 1,NUEVA unknown ticker,CANJE 15 NUEVA X 1 ANTIGUA,Resolve Add row
+CIC,2009-03-04,reverse_split,1 × 10,NUEVA unknown ticker,CANJE 1 NUEVA X 10 ANTIGUA,Resolve Add row
+IANSA,2008-10-10,merger,0.122661 × 1,IANSAGRO unknown ticker,"CANJE FUSION 0,122661 IANSA X 1 IANSAGRO",Resolve Add row
+COLBUN,2005-11-19,merger,32258.01188 × 1,CENELCA unknown ticker,"FUSION 32.258,01188 COLBUN X 1 CENELCA",Resolve Add row
+VENTANAS,2003-08-01,forward_split,15 × 1,NUEVA unknown ticker,CANJE 15 NUEVA X 1 ANTIGUA,Resolve Add row
+CORESA,2002-11-19,stock_dividend_inkind,1 × 1,RETEPLA unknown ticker,DIV 1 CORESA X 1 RETEPLA,Resolve Add row
+SANTANDER,2002-08-01,forward_split,3.55366329 × 1,NUEVA unknown ticker,"CANJE 3,55366329 NUEVA X 1 ANTIGUA",Resolve Add row
+PUCOBRE,2002-05-30,forward_split,100 × 1,NUEVA unknown ticker,CANJE 100 NUEVA X 1 ANTIGUA,Resolve Add row
+ALMENDRAL,1999-01-22,forward_split,10 × 1,NUEVA unknown ticker,CANJE 10 NUEVA X 1 ANTIGUA,Resolve Add row
+ENERQUINTA,1998-12-18,forward_split,20 × 1,NUEVA unknown ticker,CANJE 20 NUEVA X 1 ANTIGUA,Resolve Add row
+SECURITY,1997-07-01,forward_split,7 × 1,NUEVA unknown ticker,CANJE 7 NUEVA X 1 ANTIGUA,Resolve Add row
+BBVACL,1997-06-27,exchange_other,1 × 1,NUEVA unknown ticker,CANJE 1 NUEVA X 1 ANTIGUA,Resolve Add row
+SANTIAGO-C,1997-05-21,exchange_other,1 × 1,NUEVA unknown ticker,CANJE 1 NUEVA X 1 ANTIGUA,Resolve Add row
+SANTIAGO-B,1997-05-21,exchange_other,1 × 1,NUEVA unknown ticker,CANJE 1 NUEVA X 1 ANTIGUA,Resolve Add row
+SANTIAGO-D,1997-05-21,exchange_other,1 × 1,NUEVA unknown ticker,CANJE 1 NUEVA X 1 ANTIGUA,Resolve Add row
+SANTIAGO-A,1997-05-21,exchange_other,1 × 1,NUEVA unknown ticker,CANJE 1 NUEVA X 1 ANTIGUA,Resolve Add row
+AESANDES,1997-04-10,forward_split,17 × 1,NUEVA unknown ticker,CANJE 17 NUEVA X 1 ANTIGUA,Resolve Add row
+INDISA,1996-12-24,forward_split,1000 × 1,NUEVA unknown ticker,CANJE 1000 NUEVA X 1 ANTIGUA,Resolve Add row
+ANTARCHILE,1996-12-17,spinoff,1 × 1,ANTAR-A unknown ticker,DIVISION 1 ANTAR-A X 1 LITANI-A,Resolve Add row
+NAVIERA,1995-11-24,forward_split,100 × 1,NUEVA unknown ticker,CANJE 100 NUEVA X 1 ANTIGUA,Resolve Add row
+HABITAT,1995-11-20,forward_split,1000 × 1,NUEVA unknown ticker,CANJE 1000 NUEVA X 1 ANTIGUA,Resolve Add row
+CEMENTOS,1995-07-14,forward_split,10 × 1,NUEVA unknown ticker,CANJE 10 NUEVA X 1 ANTIGUA,Resolve Add row
+AFPCAPITAL,1995-06-23,forward_split,1000 × 1,NUEVA unknown ticker,CANJE 1000 NUEVA X 1 ANTIGUA,Resolve Add row
+EMEC,1994-10-27,forward_split,168 × 1,NUEVA unknown ticker,CANJE 168 NUEVA X 1 ANTIGUA,Resolve Add row
+VOLCAN,1994-10-25,spinoff,1 × 1,SAN JOSE unknown ticker,DIVISION 1 VOLCAN X 1 SAN JOSE,Resolve Add row
+BANMEDICA,1993-06-15,manual_review,—,—,"RMNENTE.OPC.SUSCR.UF 0,0082457",Resolve Add row
+BANMEDICA,1993-03-25,forward_split,100 × 1,CANJE unknown ticker,CANJE 100 X 1 ANT.,Resolve Add row
+PARAUCO,1992-07-06,forward_split,21 × 1,NUEVAS unknown ticker,CANJE 21 NUEVAS X 1 ANTIGUA,Resolve Add row
+TELSUR,1991-12-14,forward_split,25 × 1,NUEVAS unknown ticker,CANJE DE 25 NUEVAS X 1 ANTIGUA,Resolve Add row
+KOPOLAR,1991-11-29,forward_split,6 × 1,NVAS unknown ticker,CANJE DE 6 NVAS. X 1,Resolve Add row
+CALICHERAA,1991-11-23,forward_split,20 × 1,NUEVAS unknown ticker,CANJE DE 20 NUEVAS X 1 ANTIGUA,Resolve Add row
+ENELAM,1991-07-05,forward_split,30 × 1,NVA unknown ticker,CANJE DE 30 NVA. X 1 ANT.,Resolve Add row
+MANTOS,1990-08-07,exchange_other,—,NVA unknown ticker,CANJE DE 10 ACC. NVA. X 1 ANT.,Resolve Add row
+MOLYMET,1990-04-17,stock_dividend_inkind,1 × 1,RIOVILSA unknown ticker,DIV. 1 RIOVILSA X 1 MOLYMET,Resolve Add row
+AESANDES,1990-01-31,exchange_other,—,NVA unknown ticker,CANJE 10 ACCS. NVA. X 1 ANT.,Resolve Add row
+VOLCAN,1989-12-07,stock_dividend_inkind,—,VALDES unknown ticker,DIV.1 LO VALDES X 1 VOLCAN,Resolve Add row
+CIC,1989-09-20,spinoff,1 × 1,INVER unknown ticker,DIVIS. 1 INVER X 1 CIC EXMUEB,Resolve Add row
+ALMENDRAL,1989-08-04,spinoff,1 × 1,PACIF unknown ticker,DIVISION 1 PACIF.X 1 CHILQUINT,Resolve Add row
+MOLYMET,1989-07-14,stock_dividend_inkind,1 × 1,INPROSA unknown ticker,DIV. 1 INPROSA X 1 MOLYMET,Resolve Add row
+INVEXANS,1989-07-12,exchange_other,—,NVA unknown ticker,CANJE 10 ACC. NVA. X 1 ANT.,Resolve Add row
+ECL,1989-01-21,manual_review,—,—,1EARICA+1EIQQ+1EANTOFX1EDELNOR,Resolve Add row
+FOSFOROS,1988-06-23,reverse_split,1 × 10,NUEVA unknown ticker,CANJE 1 NUEVA X 10 ANTIGUAS,Resolve Add row
+ALMENDRAL,1988-03-26,forward_split,20 × 1,NUEVAS unknown ticker,CANJE DE 20 NUEVAS X 1 ANTIGUA,Resolve Add row
+PEHUENCHE,1987-10-17,reverse_split,1 × 100,CANJE unknown ticker,CANJE 1 X 100 ANTIG.,Resolve Add row
+CMPC,1987-09-04,stock_dividend_inkind,1 × 1,PROFOR unknown ticker,DIV. 1 PROFOR X 1 CARTONES,Resolve Add row
+ENELAM,1987-08-20,forward_split,15 × 1,ACCS.NUEVA unknown ticker,CANJE 15 ACCS.NUEVA X 1 ANTIG.,Resolve Add row
+CONCHATORO,1987-02-10,manual_review,—,—,1VICONTO+1EMILIANAX1CONCHATORO,Resolve Add row
+ENAEX,1985-09-24,forward_split,100 × 1,ACCS.NVAS unknown ticker,CANJE DE 100 ACCS.NVAS.X 1 ANT,Resolve Add row
+MOLYMET,1983-12-05,spinoff,1 × 1,D.TECNICOS unknown ticker,DIVIS.1 D.TECNICOS X 1 MOLYMET,Resolve Add row
+EDWARDS,1981-05-22,reverse_split,1 × 9.4,CANJE unknown ticker,CANJE 1X9.4,Resolve Add row
+MOLYMET,1981-03-20,forward_split,5 × 1,CANJE unknown ticker,CANJE 5 X 1,Resolve Add row
+INVEXANS,1980-12-15,reverse_split,1 × 10,CANJE unknown ticker,CANJE 1 X 10 ANTIGUAS,Resolve Add row
+MADERAS,1980-05-19,manual_review,—,—,$ 0.025 O 1 X 2308 LIBERADA,Resolve Add row
+CHOLGUAN,1980-05-19,manual_review,—,—,OPC.$ 0.08 1 X 138.375,Resolve Add row
+ANDINA,1979-12-18,reverse_split,1 × 5,NUEVA unknown ticker,CANJE 1 NUEVA X 5 ANT.,Resolve Add row
+INTEROCEAN,1979-11-03,forward_split,2.0770242 × 1,CANJE unknown ticker,CANJE 2.0770242 X 1 ANT.,Resolve Add row
+ANDINA,1979-08-17,manual_review,—,—,"OPC.$0,0044288 O 1 CONAL X6.29",Resolve Add row
+MADERAS,1979-03-26,spinoff,1 × 1,CHOLG unknown ticker,DIVISION 1 MADERAS X 1 CHOLG.,Resolve Add row
+INFORSA,1978-06-19,reverse_split,1 × 100,CANJE unknown ticker,CANJE 1 X 100 ANT.,Resolve Add row
+CRISTALES,1978-04-18,reverse_split,1 × 10,CANJE unknown ticker,CANJE 1 X 10 ANT.,Resolve Add row
+CEMENTOS,1977-11-27,forward_split,1.319261214 × 1,CANJE unknown ticker,CANJE 1.319261214 X 1 ANT.,Resolve Add row
+INTEROCEAN,1976-12-07,reverse_split,1 × 10,NUEVA unknown ticker,CANJE 1 NUEVA X 10 ANT.,Resolve Add row
+PIZARRENO,1976-11-08,reverse_split,1 × 4.5,NUEVA unknown ticker,CANJE 1 NUEVA X 4.5 ANT.,Resolve Add row
+PIZARRENO,1976-11-08,reverse_split,1 × 2,NUEVA unknown ticker,CANJE 1 NUEVA X 2 ANT.,Resolve Add row
+CCT,1976-10-06,reverse_split,1 × 10,NUEVA unknown ticker,CANJE 1 NUEVA X 10 ANT.,Resolve Add row
+CONCHATORO,1976-07-22,reverse_split,1 × 10,NUEVA unknown ticker,CANJE 1 NUEVA X 10 ANT.,Resolve Add row
+PIZARRENO,1975-09-05,reverse_split,1 × 137.5,NUEVA unknown ticker,CANJE 1 NUEVA X 137.50 ANTIGUA,Resolve Add row
+ANDINA,1975-06-02,reverse_split,1 × 10,NUEVA unknown ticker,CANJE 1 NUEVA X 10 ANTIGUAS,
