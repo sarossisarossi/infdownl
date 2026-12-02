@@ -2,7 +2,8 @@
 
 | Rama | Estado | Qué contiene |
 |---|---|---|
-| `main` | base | Commits iniciales (`2377bc8`, `834a886`). |
+| `master` | base | Commit inicial (`2377bc8 init`). |
+| `addbordedcases` | antigua | Extractor JSON en Python (`834a886`). |
 | `adddividend` | **cerrada el 2026-12-02**: funciona; no se toca salvo correcciones | Todo lo de abajo. |
 | `fundamental` | **en curso** (desde `adddividend`) | Descarga de los datos fundamentales de las compañías (EODHD). |
 
