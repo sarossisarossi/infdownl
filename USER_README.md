@@ -372,3 +372,106 @@ Una consulta (`/api/eod-bulk-last-day/BOLSA?date=…`) trae todos los tickers de
   marca eliminados.
 - Ojo: en feriados de NYSE, EODHD igual trae algunos precios (Thanksgiving 2026: unos 4.000 tickers OTC).
   Con el calendario activado esos días no se piden.
+
+## EODHD › Fundamentales
+
+Balance, resultados y flujo de caja (anual y trimestral), acciones en circulación, UPA, datos generales
+(sector, industria, descripción, CIK…) y un resumen vigente (capitalización, P/U, etc.) de las empresas US
+(vigentes y deslistadas) y chilenas. Plan: `fundamental_plan.md`; lo medido antes de empezar:
+`docs/eodhd_fundamentales_probe.md`.
+
+- **Costo:** 10 llamadas por empresa, traiga datos o no (también un 404). Universo por defecto: Common Stock,
+  51.208 empresas ≈ 512.000 llamadas ≈ 6 días de cuota. `--include-preferred` agrega Preferred Stock.
+- **Tres formas de descargar, con el mismo código:** la pestaña **EODHD › Descarga fundamentales** (como Descarga
+  dividendos: elegir bolsa, luego compañías o "Vigentes/Deslistadas de la bolsa"; panel con avance y Detener),
+  `scripts/eodhd_fund.py` en un panel de tmux, o el servicio Docker `eodhd-fund`. Para la carga completa de
+  varios días conviene Docker: el backend se reinicia cuando cambia el código (igual retoma donde quedó). Cada
+  ficha queda en `data/raw/eodhd_fund/{BOLSA}/{CÓDIGO}.json.gz` y se carga a las tablas `eodhd.fund_*` apenas
+  llega. No lanzar la pestaña y Docker a la vez sobre las mismas compañías (pagarían doble).
+- **Nunca repite lo ya bajado.** Una empresa descargada se salta siempre. Si se corta (Ctrl+C, `docker compose
+  stop`, apagón), al relanzar sigue con las que faltan. Las deslistadas se bajan una sola vez.
+- **Cuida la cuota sola.** Antes de cada lote mira la cuota real; si quedan menos de 10.000 (`--reserve`)
+  espera a la renovación (medianoche GMT: 21:00 en verano, 20:00 en invierno) y sigue. Esas 10.000 quedan para
+  el resto de mdhub (precios, dividendos, bulk).
+- **Sin datos (404 o vacío):** hasta 3 intentos, uno por día. **Errores** (5xx, red): reintentos con espera
+  creciente y hasta 5 intentos.
+- **Descarga fundamentales** también muestra el avance de toda la carga, la cuota y los botones "Para revisar"
+  (errores, sin datos, ficha vacía, grandes con poca historia, balances descuadrados, posible símbolo
+  reutilizado, trimestres faltantes), que filtran la tabla de descargadas.
+- **Trimestres faltantes:** resultados o balance sin algún trimestre de los últimos 3 años (salta uno, o el
+  flujo de caja lo trae y ellos no; no cuenta a las que reportan cada seis meses). Viene así de EODHD. Al
+  elegirlo aparece la columna "Trimestres que faltan" y un **texto listo para copiar** y mandar a
+  support@eodhistoricaldata.com; cuando lo corrijan, volver a bajar esas empresas.
+- **Acciones en circulación:** el gráfico usa las del balance (`commonStockSharesOutstanding`, al día) y muestra
+  como segunda línea la sección `outstandingShares` de EODHD, que en casi todas las chilenas se quedó en 2023.
+- **Impuestos:** si falta `incomeTaxExpense` se usa `taxProvision` (bancos y muchas chilenas).
+- **Cuántas como máximo** (en "Descargar todas"): tope de compañías por descarga, p. ej. 2.000. Las vigentes van
+  de mayor a menor monto transado (precio × volumen, últimos 45 días; las sin precios al final); las
+  deslistadas, por su último dividendo. Como salta las ya descargadas, repetir con el mismo tope sigue con las
+  siguientes. Sin tope se bajan todas las que faltan.
+- **Actualizar las que reportaron entre fechas** (en Descarga fundamentales): se eligen dos fechas (por
+  defecto la última semana, máximo 92 días) y "Buscar" consulta el calendario de resultados de EODHD (1 llamada
+  por cada 7 días). Muestra las compañías **vigentes de US y SN** que reportaron, con la fecha del reporte, el
+  período, el último período ya bajado y si están **al día** (descargadas después del día de su reporte).
+  "Refrescar estas" las vuelve a bajar (10 llamadas cada una), por defecto saltando las ya al día. Conviene
+  esperar un par de días después del reporte para que EODHD lo tenga cargado. Uso semanal sugerido: el sábado,
+  rango lunes a viernes de la semana anterior.
+- **EODHD › Ver fundamentales:** elegir bolsa → compañía (buscador, sector, vigentes/deslistadas, "solo con
+  estados financieros") → ficha con datos generales, descripción, indicadores, **gráficos** (resultados,
+  márgenes, balance, caja y deuda, flujo de caja, acciones en circulación, UPA real vs estimada; anual o
+  trimestral; pasar el mouse muestra los valores) y las tablas de los tres estados (con "todas las líneas").
+  Los montos van en millones, o en miles de millones cuando son muy grandes (balances en CLP); si los períodos
+  mezclan monedas, el gráfico lo avisa.
+
+Todos los comandos, desde la raíz del proyecto (`PYTHONPATH=. .venv/bin/python scripts/eodhd_fund.py …`, o
+con Docker `docker compose --profile fund run --rm eodhd-fund …`):
+
+| Para | Comando |
+|---|---|
+| Ver avance, cuota y días que faltan | `status` (con `--types`: tipos de `eodhd.symbol`) |
+| Probar con unas pocas | `fetch --scope tickers --tickers AAPL.US,SQM-B.SN` |
+| Un alcance | `fetch --scope chile` / `listed` / `delisted` |
+| Todo (Chile → US vigentes → US deslistadas) | `fetch --scope all --yes` |
+| Volver a bajar una ya descargada | `fetch --scope tickers --tickers AAPL.US --force` |
+| Cargar los raw a las tablas (sin cuota) | `load` (`--all` recarga todo, p. ej. tras agregar una columna) |
+| Revisar | `verify` |
+| Refrescar empresas que reportaron | `refresh --tickers AAPL.US,MSFT.US` |
+| Refrescar las que reportaron en un rango | `refresh --reported-between 2027-01-20 2027-01-31` (muestra la lista y pide confirmar) |
+
+Opciones de `fetch` y `refresh`: `--reserve N` (llamadas que se dejan libres cada día), `--max-calls N` (tope de
+la corrida), `--from-date` / `--until-date` (ventana, hora local, p. ej. `2026-12-04T21:00`), `--workers`
+(2), `--rpm` (60 consultas por minuto), `--no-load` (solo descargar).
+
+### Carga histórica de un viernes en la noche
+
+1. Revisar que no haya otra descarga grande pendiente para esos días (precios o dividendos por ticker).
+2. Lanzar el servicio (queda corriendo aunque se cierre la terminal, y vuelve solo si se reinicia el
+   computador):
+
+   ```
+   docker compose --profile fund up -d --build eodhd-fund
+   ```
+
+   Hace `fetch --scope all --stay`: baja Chile, luego US vigentes, luego US deslistadas, pausando en cada
+   renovación de cuota. Al terminar queda en espera sin hacer nada (`--stay`).
+3. Ver el avance: pestaña EODHD › Fundamentales, o
+
+   ```
+   docker compose logs -f --tail 20 eodhd-fund      # una línea de resumen cada 5 minutos
+   docker compose --profile fund run --rm eodhd-fund status
+   ```
+
+   El log también queda en `data/logs/eodhd_fund.log`.
+4. Detenerlo (termina las fichas en vuelo y guarda el estado): `docker compose stop eodhd-fund`.
+5. Retomarlo: `docker compose --profile fund up -d eodhd-fund` (sigue con lo que falta).
+6. Al terminar: `docker compose stop eodhd-fund` y `… run --rm eodhd-fund verify`.
+
+Sin Docker es lo mismo en un panel de tmux:
+`PYTHONPATH=. .venv/bin/python scripts/eodhd_fund.py fetch --scope all --yes` (Ctrl+C para detener).
+
+**Si se cambia el token en `.env`:** el proceso se detiene con "HTTP 401 … token rechazado"; relanzarlo
+(lee `.env` al arrancar).
+
+**Ojo con los datos de EODHD:** la moneda puede cambiar entre períodos (COPEC y SQM-B reportan en USD; MELON
+mezcla USD y CLP) y cada columna de la ficha la muestra; la UPA de algunas chilenas cambia de escala entre años;
+las deslistadas antiguas suelen venir sin estados financieros.

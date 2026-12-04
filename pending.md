@@ -9,7 +9,7 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
   EODHD); el trabajo nuevo va en `fundamental` (datos fundamentales de las compañías).
 - Arranque: `./start.sh` (una ventana tmux con 5 paneles: postgres, pgweb, backend, frontend, shell).
   Parada: `./end.sh`. Si al arrancar aparece "no space for new pane", agrandar la terminal.
-- Migración actual: `d8f4b2c6e0a3` (`alembic upgrade head`).
+- Migración actual: `e3a7c9d1f5b8` en la rama `fundamental` (`alembic upgrade head`).
 
 ### Datos al 2026-11-27
 
@@ -191,3 +191,29 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
   página de Bolsa de Santiago.
 
 - [hecho] Cuota EODHD: se considera renovada a medianoche GMT aunque `/api/user` muestre el contador del día anterior (campos `renewed`, `counter_date`, `next_reset`; prueba `test_quota_renewed_after_midnight_gmt`).
+
+
+## Fundamentales EODHD (rama `fundamental`, 2026-12-02)
+
+- [hecho] Plan `fundamental_plan.md`; probe (551 llamadas) en `docs/eodhd_fundamentales_probe.md`; respaldo
+  `data/backups/mdhub_pre_fundamental_20261202_1959.dump`; migración `e3a7c9d1f5b8` (tablas `eodhd.fund_*`).
+- [hecho] `scripts/eodhd_fund.py` (probe, fetch, load, refresh, status, verify), servicio Docker `eodhd-fund`
+  (perfil `fund`), pestañas EODHD › Descarga fundamentales (job `eodhd_fund`) y Ver fundamentales (gráficos),
+  14 pruebas en `app/tests/test_eodhd_fund.py`.
+- [hecho] Dividendos US por ticker: deslistados y vigentes bajados (deslistados 60.514; 2 con 404: AAC_old, COV1).
+- [hecho] Bloque "Actualizar las que reportaron entre fechas" en Descarga fundamentales (2026-12-03): endpoints
+  `GET /eodhd/fund/reported` y `POST /eodhd/fund/refresh`. Probado con la semana 2026-10-27 a 11-02 (1.115
+  reportes US/SN, 1.107 vigentes del universo, 18 al día) y refresco real de COLBUN.SN (10 llamadas).
+- [hecho] Botón "trimestres faltantes" (2026-12-03): 30 en SN y 363 en US, con texto para reportar a EODHD
+  (p. ej. CHILE.SN sin resultados ni balance de 2026-06-30). Gráfico de acciones desde el balance (la sección
+  `outstandingShares` está atrasada en 109 de 110 chilenas). Impuesto desde `taxProvision` cuando falta.
+- [pendiente] Recargar desde raw (`scripts/eodhd_fund.py load --all`, sin llamadas) para que lo ya bajado tome el
+  impuesto de `taxProvision`. Pedir permiso antes.
+- [pendiente] Mandar a EODHD la lista de trimestres faltantes (lo hace el usuario).
+- [hecho] Tope "Cuántas como máximo" en Descarga fundamentales (vigentes: más transadas primero). Probado con
+  tope 2 en US vigentes: bajó SNDK y NVDA (20 llamadas).
+- [pendiente] Carga histórica de fundamentales: `docker compose --profile fund up -d --build eodhd-fund`
+  (~512.000 llamadas, ~6 días). La lanza el usuario.
+- [pendiente] Después de la carga: `verify` y revisar en la pestaña los botones "Para revisar".
+- [a revisar] Datos de EODHD: UPA de chilenas con cambio de escala USD/CLP entre años (SQM-B); acciones del
+  balance de SQM-B suman series A y B; algunos ETF vienen como Common Stock (p. ej. 2WVE) y cuestan 10 igual.

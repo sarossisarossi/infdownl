@@ -16,10 +16,21 @@
   --chart-band-fill: rgba(42, 120, 214, 0.1);
   --chart-good: #0ca30c;
   --chart-critical: #d03b3b;
+  /* fundamentales: categórica validada (validate_palette.js), orden fijo */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+  --viz-4: #f2a600;
+  --surface: #ffffff;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --viz-1: #338ced;
+    --viz-2: #e76624;
+    --viz-3: #00a888;
+    --viz-4: #d28e05;
+    --surface: #191919;
     --border: #3a3f4b;
     --muted: #9aa1ac;
     --bg-alt: #1c1f26;
@@ -365,3 +376,14 @@ body.busy * {
   font-size: 0.85rem;
   opacity: 0.9;
 }
+
+/* --- Fundamentales: gráficos y controles --- */
+.fund-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr)); gap: 1.25rem 1.5rem; }
+.fund-chart-title { font-weight: 600; margin-bottom: 0.25rem; }
+.fund-chart-legend { display: flex; gap: 0.9rem; flex-wrap: wrap; font-size: 0.8rem; margin-bottom: 0.2rem; }
+.fund-chart-legend i, .fund-tooltip i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.fund-chart-legend i.line { height: 3px; vertical-align: 3px; width: 14px; }
+.fund-tooltip { position: absolute; top: 0.5rem; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
+  padding: 0.35rem 0.5rem; font-size: 0.8rem; white-space: nowrap; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15); z-index: 2; }
+.fund button.active { font-weight: 700; border-color: currentColor; }
+.fund tr.selected td { background: var(--bg-alt); }

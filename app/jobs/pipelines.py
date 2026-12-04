@@ -236,6 +236,70 @@ def eodhd_div(ctx: JobContext, exchange_code: str, codes: list[str] | None = Non
     _eodhd_download(ctx, "div", exchange_code, codes, scope, skip_downloaded)
 
 
+_eodhd_fund_lock = threading.Lock()
+
+
+@register(JobType.eodhd_fund)
+def eodhd_fund(ctx: JobContext, exchange_code: str, codes: list[str] | None = None, scope: str | None = None,
+               skip_downloaded: bool = True, include_preferred: bool = False, reserve: int = 10_000,
+               items: list[list[str]] | None = None, limit: int | None = None) -> None:
+    """Fundamentales EODHD (pestaña Descarga fundamentales): `codes` elegidos, todas las empresas `scope`
+    (active | delisted | all) de la bolsa, o `items` [[bolsa, código], …] a refrescar aunque ya estén bajadas
+    (las que reportaron entre fechas). `limit`: con `scope`, solo las N primeras pendientes; las vigentes van
+    de más a menos transadas. Mismo código que scripts/eodhd_fund.py: respeta la cuota real
+    (deja `reserve` libres y espera la renovación), no repite lo hecho y carga a las tablas. Uno a la vez."""
+    import threading as _th
+
+    from app.ingest import eodhd_fund as F
+
+    if not _eodhd_fund_lock.acquire(blocking=False):
+        ctx.log("ya hay una descarga de fundamentales en curso; esta ejecución no hace nada")
+        return
+    stop = _th.Event()
+    params_items = bool(items)
+    try:
+        db = SessionLocal()
+        try:
+            if items:
+                items = [(e, c) for e, c in items]
+                todo = F.pending(db, items, force=True)
+            elif codes:
+                items = [(exchange_code, c) for c in codes]
+                todo = F.pending(db, items, force=not skip_downloaded)
+            else:
+                items = F.universe_exchange(db, exchange_code, scope or "active", include_preferred, by_traded=True)
+                todo = F.pending(db, items)
+                if limit:
+                    todo = todo[:limit]
+        finally:
+            db.close()
+        what = "refresco de las que reportaron" if params_items else f"{len(codes)} elegidas" if codes else f"{scope or 'active'}"
+        if limit and not codes and not params_items:
+            what += f", tope {limit}, más transadas primero" if (scope or "active") != "delisted" else f", tope {limit}"
+        ctx.log(f"{exchange_code} ({what}): {len(items)} empresas, {len(items) - len(todo)} ya hechas o fuera del tope, "
+                f"{len(todo)} por descargar (~{len(todo) * F.COST} llamadas)")
+        ctx.set_progress(0, len(todo))
+        if not todo:
+            return
+
+        def watch():  # Detener en la pestaña → stop: termina lo que está en vuelo y sale
+            while not stop.is_set():
+                if ctx.is_cancelled():
+                    ctx.log("detenido por el usuario: termino lo que está en curso")
+                    stop.set()
+                    return
+                stop.wait(3)
+
+        w = _th.Thread(target=watch, daemon=True)
+        w.start()
+        st = F.run_fetch(SessionLocal, todo, log=ctx.log, stop=stop, reserve=reserve, progress=ctx.set_progress,
+                         progress_every=60)
+        ctx.log(f"fin: {st.line(None, reserve)}")
+    finally:
+        stop.set()
+        _eodhd_fund_lock.release()
+
+
 _eodhd_bulk_lock = threading.Lock()
 
 

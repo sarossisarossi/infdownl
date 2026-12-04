@@ -6,6 +6,8 @@ import { DocumentsPage } from './pages/DocumentsPage'
 import { EodhdPage } from './pages/EodhdPage'
 import { EodhdDownloadPage } from './pages/EodhdDownloadPage'
 import { EodhdBulkPage } from './pages/EodhdBulkPage'
+import { EodhdFundPage } from './pages/EodhdFundPage'
+import { EodhdFundDownloadPage } from './pages/EodhdFundDownloadPage'
 import { InvestmentEvolutionPage } from './pages/InvestmentEvolutionPage'
 import { ManualEntryPage } from './pages/ManualEntryPage'
 import { JobsPage } from './pages/JobsPage'
@@ -20,7 +22,7 @@ import { SafpPage } from './pages/SafpPage'
 import { RunPage } from './pages/RunPage'
 import { StockPage } from './pages/StockPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund'
 
 // Tres filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD.
 const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
@@ -57,6 +59,8 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'eodhd_descarga', label: 'Descarga precios' },
       { id: 'eodhd_dividendos', label: 'Descarga dividendos' },
       { id: 'eodhd_bulk', label: 'Descarga bulk (por día)' },
+      { id: 'eodhd_fund_descarga', label: 'Descarga fundamentales' },
+      { id: 'eodhd_fund', label: 'Ver fundamentales' },
     ],
   },
 ]
@@ -106,6 +110,8 @@ function App() {
       {tab === 'eodhd_descarga' && <EodhdDownloadPage key="eod" kind="eod" />}
       {tab === 'eodhd_dividendos' && <EodhdDownloadPage key="div" kind="div" />}
       {tab === 'eodhd_bulk' && <EodhdBulkPage />}
+      {tab === 'eodhd_fund_descarga' && <EodhdFundDownloadPage />}
+      {tab === 'eodhd_fund' && <EodhdFundPage />}
       {tab === 'documents' && <DocumentsPage />}
       {tab === 'jobs' && <JobsPage />}
       {tab === 'analysis' && <AnalysisPage />}

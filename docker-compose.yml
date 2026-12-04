@@ -25,5 +25,20 @@ services:
       postgres:
         condition: service_healthy
 
+  # Fundamentales EODHD (fundamental_plan.md). Perfil "fund": NO arranca con `docker compose up` ni con start.sh;
+  # se lanza a mano: `docker compose --profile fund up -d eodhd-fund`. Ver USER_README.md.
+  eodhd-fund:
+    profiles: ["fund"]
+    build: ./docker/eodhd_fund
+    network_mode: host  # ve postgres en localhost:5432, igual que el backend
+    user: "1000:1000"  # los archivos raw quedan del usuario, no de root
+    working_dir: /app
+    volumes:
+      - ./:/app  # código, .env (lo lee la app; nunca se imprime) y data/raw/eodhd_fund
+      - /etc/localtime:/etc/localtime:ro  # logs en hora local
+    command: ["fetch", "--scope", "all", "--stay"]
+    restart: unless-stopped
+    stop_grace_period: 3m  # termina lo que está en vuelo antes de salir
+
 volumes:
   mdhub_pgdata:

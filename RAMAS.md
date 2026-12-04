@@ -29,4 +29,12 @@ restaurar un respaldo.
 
 ## `fundamental`
 
-Descarga de datos fundamentales de las compañías desde EODHD. Se registra aquí lo que vaya incluyendo.
+Descarga de datos fundamentales de las compañías desde EODHD. Plan aprobado: `fundamental_plan.md`.
+
+- Tablas `eodhd.fund_*` (migración `e3a7c9d1f5b8`), descargador `scripts/eodhd_fund.py`
+  (`app/ingest/eodhd_fund.py`), servicio Docker `eodhd-fund` (perfil `fund`), pestañas EODHD › Descarga fundamentales y Ver fundamentales
+  (migraciones `e3a7c9d1f5b8` y `f5c9e1a3b7d2`).
+- Probe: `docs/eodhd_fundamentales_probe.md`.
+- Para volver a `adddividend`: `alembic downgrade d8f4b2c6e0a3` (quita las tablas `fund_*`; el valor `eodhd_fund`
+  del enum de jobs queda) o restaurar
+  `data/backups/mdhub_pre_fundamental_20261202_1959.dump`.

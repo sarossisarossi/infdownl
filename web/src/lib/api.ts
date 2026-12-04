@@ -7,7 +7,7 @@ export type JobType =
   | 'backfill_filesbb'
   | 'load_dividendos'
   | 'safp_download'
-  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk'
+  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk' | 'eodhd_fund'
 export type JobStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 export interface Document {
@@ -562,6 +562,111 @@ export interface EodhdQuota {
   next_reset: string // ISO, próxima medianoche GMT
 }
 
+// --- Fundamentales EODHD (pestaña EODHD › Fundamentales, solo lectura) ---
+export type FundScope = 'chile' | 'listed' | 'delisted'
+export type FundProblem = 'error' | 'no_data' | 'empty' | 'unloaded' | 'short' | 'unbalanced' | 'reused' | 'gaps'
+export interface FundGaps {
+  rows: { exchange_code: string; code: string; name: string | null; missing: Partial<Record<'income_statement' | 'balance_sheet', string[]>> }[]
+  text: string // una línea por empresa, para mandar a EODHD
+}
+export type FundStatement = 'income_statement' | 'balance_sheet' | 'cash_flow'
+
+export interface FundScopeStatus {
+  scope: FundScope
+  total: number
+  done: number
+  with_data: number
+  no_data: number
+  error: number
+  pending: number
+  calls: number
+  unloaded: number
+  last_fetch: string | null
+  days: number
+}
+
+export interface FundStatus {
+  scopes: FundScopeStatus[]
+  quota: EodhdQuota | null
+  quota_error: string | null
+  problems: Record<FundProblem, number>
+  raw_dir: string
+}
+
+export interface FundCompany {
+  exchange_code: string
+  code: string
+  name: string | null
+  type: string | null
+  delisted: boolean | null
+  sector: string | null
+  industry: string | null
+  status: string | null
+  http_code: number | null
+  attempts: number | null
+  n_periods: number | null
+  first_period: string | null
+  last_period: string | null
+  fetched_at: string | null
+  error: string | null
+  market_cap: number | null
+  currency: string | null
+}
+
+export type FundRecord = Record<string, unknown>
+
+export interface FundCompanyDetail {
+  symbol: FundRecord | null
+  download: FundRecord | null
+  general: FundRecord | null
+  snapshot: FundRecord | null
+  shares: FundRecord[]
+  earnings: FundRecord[]
+  statements: { statement: FundStatement; period_type: 'yearly' | 'quarterly'; n: number; first: string; last: string }[]
+}
+
+export interface FundCounts {
+  active: number
+  delisted: number
+  downloaded: number
+  with_data: number
+  no_data: number
+  errors: number
+  active_pending: number
+  delisted_pending: number
+}
+
+export interface FundReportedRow {
+  exchange_code: string
+  code: string
+  name: string | null
+  report_date: string | null
+  period_end: string | null
+  before_after_market: string | null
+  status: string | null
+  ok_at: string | null
+  last_period: string | null
+  up_to_date: boolean
+}
+export interface FundReported {
+  calendar_calls: number
+  reported: number // reportes US/SN en el calendario (incluye fondos, deslistadas, etc.)
+  rows: FundReportedRow[] // solo empresas vigentes del universo
+}
+
+export interface FundDownloadBody {
+  exchange_code: string
+  codes?: string[]
+  scope?: 'active' | 'delisted' | 'all'
+  skip_downloaded?: boolean
+  limit?: number // con scope: solo las N primeras pendientes (vigentes: más transadas primero)
+}
+
+export interface FundStatementRows {
+  key_columns: string[]
+  rows: FundRecord[]
+}
+
 export interface EodhdSplit {
   exchange_code: string
   code: string
@@ -665,6 +770,49 @@ export const api = {
   },
   eodhdQuota(quiet = false) {
     return request<EodhdQuota>('/eodhd/quota', undefined, quiet)
+  },
+  fundStatus(quiet = false) {
+    return request<FundStatus>('/eodhd/fund/status', undefined, quiet)
+  },
+  fundSectors(exchange?: string) {
+    return request<{ sector: string; n: number }[]>(`/eodhd/fund/sectors${exchange ? `?exchange=${encodeURIComponent(exchange)}` : ''}`)
+  },
+  fundCompanies(params: { scope?: FundScope | ''; exchange?: string; delisted?: boolean; q?: string; sector?: string; status?: string; problem?: FundProblem | ''; limit?: number; offset?: number }, quiet = false) {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') qs.set(k, String(v)) })
+    return request<{ total: number; rows: FundCompany[] }>(`/eodhd/fund/companies?${qs}`, undefined, quiet)
+  },
+  fundCounts(exchange: string, quiet = false) {
+    return request<FundCounts>(`/eodhd/fund/counts?exchange=${encodeURIComponent(exchange)}`, undefined, quiet)
+  },
+  fundSymbols(params: { exchange: string; q?: string; status?: '' | 'active' | 'delisted'; limit?: number }) {
+    const qs = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') qs.set(k, String(v)) })
+    return request<{ total: number; rows: { code: string; name: string | null; delisted: boolean | null; status: string | null }[] }>(`/eodhd/fund/symbols?${qs}`)
+  },
+  fundDownload(body: FundDownloadBody) {
+    return request<{ job_id: string; n_companies: number; calls: number }>('/eodhd/fund/download', { method: 'POST', body: JSON.stringify(body) })
+  },
+  fundReported(start: string, end: string) {
+    return request<FundReported>(`/eodhd/fund/reported?start=${start}&end=${end}`)
+  },
+  fundRefresh(items: string[]) {
+    return request<{ job_id: string; n_companies: number; calls: number }>('/eodhd/fund/refresh', { method: 'POST', body: JSON.stringify({ items }) })
+  },
+  fundGaps(exchange: string) {
+    return request<FundGaps>(`/eodhd/fund/gaps?exchange=${encodeURIComponent(exchange)}`)
+  },
+  fundCancel(jobId: string) {
+    return request<{ ok: boolean }>(`/eodhd/fund/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
+  },
+  fundCurrentJob() {
+    return request<{ job_id: string | null }>('/eodhd/fund/current-job')
+  },
+  fundCompany(exchange: string, code: string) {
+    return request<FundCompanyDetail>(`/eodhd/fund/company/${encodeURIComponent(exchange)}/${encodeURIComponent(code)}`)
+  },
+  fundStatements(exchange: string, code: string, statement: FundStatement, periodType: 'yearly' | 'quarterly') {
+    return request<FundStatementRows>(`/eodhd/fund/company/${encodeURIComponent(exchange)}/${encodeURIComponent(code)}/statements?statement=${statement}&period_type=${periodType}`)
   },
   eodhdSplits(params: { exchange: string; q?: string; limit?: number; offset?: number }) {
     const qs = new URLSearchParams()

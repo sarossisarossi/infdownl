@@ -203,7 +203,7 @@ export function EodhdBulkPage() {
               {quota.extra_limit ? ` + ${nf(quota.extra_limit)} extra` : ''}; quedan <b>{nf(quota.remaining)}</b>{' '}
               (≈ {nf(Math.floor(quota.remaining / 100))} consultas bulk).{' '}
               {quota.renewed && <>Renovada a medianoche GMT (EODHD aún muestra el contador del {quota.counter_date} hasta el primer pedido). </>}
-              Próxima renovación: {new Date(quota.next_reset).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })}.{' '}
+              Próxima renovación: {new Date(quota.next_reset).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })};{' '}
               <a href="#" onClick={(e) => { e.preventDefault(); loadQuota() }}>actualizar</a>
               {overQuota && <span className="error-text"> No alcanza para todo: se detendrá al agotarse.</span>}
             </p>

@@ -16,7 +16,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -47,6 +47,7 @@ class JobType(str, enum.Enum):
     eodhd_eod = "eodhd_eod"
     eodhd_div = "eodhd_div"
     eodhd_bulk = "eodhd_bulk"
+    eodhd_fund = "eodhd_fund"
 
 
 class JobStatus(str, enum.Enum):
@@ -567,3 +568,183 @@ class EodhdBulkDownload(Base):
     n_new: Mapped[int] = mapped_column(Integer, default=0)  # filas que no estaban en la base
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Fundamentales EODHD (rama `fundamental`, plan en fundamental_plan.md). Fuente de verdad: los archivos raw
+# data/raw/eodhd_fund/{EXCH}/{CODE}.json.gz; estas tablas se rellenan desde ellos (`load`) y nunca se borran.
+
+_TS = DateTime(timezone=True)
+
+
+class EodhdFundDownload(Base):
+    """Estado de la descarga de fundamentales por empresa. status: pending | done | no_data | error.
+    Una empresa `done` no se vuelve a pedir salvo refresh o --force-tickers."""
+
+    __tablename__ = "fund_download"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    http_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)  # intentos desde el último éxito
+    calls: Mapped[int] = mapped_column(Integer, default=0)  # llamadas EODHD gastadas en total en esta empresa
+    bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)  # JSON sin comprimir
+    gz_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fetched_at: Mapped[datetime | None] = mapped_column(_TS, nullable=True)  # último intento
+    ok_at: Mapped[datetime | None] = mapped_column(_TS, nullable=True)  # último archivo raw completo
+    loaded_at: Mapped[datetime | None] = mapped_column(_TS, nullable=True)  # última carga a las tablas
+    n_periods: Mapped[int | None] = mapped_column(Integer, nullable=True)  # períodos de estados financieros
+    first_period: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_period: Mapped[date | None] = mapped_column(Date, nullable=True)
+    next_retry_at: Mapped[datetime | None] = mapped_column(_TS, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class EodhdFundGeneral(Base):
+    """Sección General de la ficha (lo que no está en eodhd.symbol). El resto de General va en `data`."""
+
+    __tablename__ = "fund_general"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    exchange: Mapped[str | None] = mapped_column(String(64), nullable=True)  # bolsa real (NASDAQ, NYSE…)
+    country_iso: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    isin: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cusip: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cik: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    lei: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    primary_ticker: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sector: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    industry: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    gic_sector: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    gic_group: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    gic_industry: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    gic_sub_industry: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    web_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    employees: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ipo_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    fiscal_year_end: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    is_delisted: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    delisted_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    eodhd_updated_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(_TS)
+    last_seen_at: Mapped[datetime] = mapped_column(_TS)
+
+
+class EodhdFundStatement(Base):
+    """Una fila por (empresa, estado, yearly|quarterly, fin de período). statement: balance_sheet |
+    income_statement | cash_flow. Las líneas clave son columnas (NULL si no aplican a ese estado); el resto de
+    los campos con dato va en `data`. Un período que deja de venir se marca removed_at; nada se borra."""
+
+    __tablename__ = "fund_statement"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    statement: Mapped[str] = mapped_column(String(20), primary_key=True)
+    period_type: Mapped[str] = mapped_column(String(10), primary_key=True)
+    period_end: Mapped[date] = mapped_column(Date, primary_key=True)
+    filing_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(16), nullable=True)  # moneda del período
+    # resultados
+    total_revenue: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cost_of_revenue: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gross_profit: Mapped[float | None] = mapped_column(Float, nullable=True)
+    operating_income: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ebit: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ebitda: Mapped[float | None] = mapped_column(Float, nullable=True)
+    interest_expense: Mapped[float | None] = mapped_column(Float, nullable=True)
+    income_before_tax: Mapped[float | None] = mapped_column(Float, nullable=True)
+    income_tax_expense: Mapped[float | None] = mapped_column(Float, nullable=True)
+    net_income: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # balance
+    total_assets: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_current_assets: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_liab: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_current_liabilities: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_equity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cash_and_equivalents: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cash_and_short_term_investments: Mapped[float | None] = mapped_column(Float, nullable=True)
+    total_debt: Mapped[float | None] = mapped_column(Float, nullable=True)
+    long_term_debt: Mapped[float | None] = mapped_column(Float, nullable=True)
+    net_debt: Mapped[float | None] = mapped_column(Float, nullable=True)
+    shares_outstanding: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # flujo de caja
+    operating_cash_flow: Mapped[float | None] = mapped_column(Float, nullable=True)
+    capex: Mapped[float | None] = mapped_column(Float, nullable=True)
+    free_cash_flow: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dividends_paid: Mapped[float | None] = mapped_column(Float, nullable=True)
+    investing_cash_flow: Mapped[float | None] = mapped_column(Float, nullable=True)
+    financing_cash_flow: Mapped[float | None] = mapped_column(Float, nullable=True)
+    stock_repurchase: Mapped[float | None] = mapped_column(Float, nullable=True)
+    data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    source: Mapped[str] = mapped_column(String(8), default="full")
+    first_seen_at: Mapped[datetime] = mapped_column(_TS)
+    last_seen_at: Mapped[datetime] = mapped_column(_TS)
+    removed_at: Mapped[datetime | None] = mapped_column(_TS, nullable=True)
+    loaded_at: Mapped[datetime] = mapped_column(_TS)
+
+
+class EodhdFundShares(Base):
+    """Historia de acciones en circulación (sección outstandingShares). period_type: annual | quarterly."""
+
+    __tablename__ = "fund_shares"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    period_type: Mapped[str] = mapped_column(String(10), primary_key=True)
+    period_end: Mapped[date] = mapped_column(Date, primary_key=True)
+    label: Mapped[str | None] = mapped_column(String(16), nullable=True)  # "2026-Q3", "2026"
+    shares: Mapped[float | None] = mapped_column(Float, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(_TS)
+    last_seen_at: Mapped[datetime] = mapped_column(_TS)
+    removed_at: Mapped[datetime | None] = mapped_column(_TS, nullable=True)
+
+
+class EodhdFundEarnings(Base):
+    """Earnings por período. kind: history (trimestral, con fecha de reporte y estimado) | annual."""
+
+    __tablename__ = "fund_earnings"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    period_end: Mapped[date] = mapped_column(Date, primary_key=True)
+    report_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    before_after_market: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    eps_actual: Mapped[float | None] = mapped_column(Float, nullable=True)
+    eps_estimate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    eps_difference: Mapped[float | None] = mapped_column(Float, nullable=True)
+    surprise_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(_TS)
+    last_seen_at: Mapped[datetime] = mapped_column(_TS)
+    removed_at: Mapped[datetime | None] = mapped_column(_TS, nullable=True)
+
+
+class EodhdFundSnapshot(Base):
+    """Lo vigente de la ficha al descargarla (se sobrescribe en cada descarga)."""
+
+    __tablename__ = "fund_snapshot"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    highlights: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    valuation: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    shares_stats: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    technicals: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    splits_dividends: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    earnings_trend: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(_TS)  # = fund_download.ok_at del archivo cargado
+    loaded_at: Mapped[datetime] = mapped_column(_TS)
