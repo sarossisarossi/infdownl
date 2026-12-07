@@ -47,7 +47,7 @@ export function AfpConsolidatePage() {
 
   return (
     <div>
-      <h2>AFP · Consolidar</h2>
+      <h2>AFP · CarterasAFP</h2>
       <p className="muted">
         Junta los archivos de cartera de las carpetas <code>chistAFP*</code> en un solo parquet. Solo procesa los archivos
         nuevos o modificados; los de origen no se tocan. Para cargar un mes nuevo: copia el archivo a la carpeta

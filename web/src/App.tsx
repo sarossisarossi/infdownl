@@ -68,7 +68,7 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
   {
     title: 'AFP',
     tabs: [
-      { id: 'afp_consolidar', label: 'Consolidar' },
+      { id: 'afp_consolidar', label: 'CarterasAFP' },
       { id: 'afp_consultar', label: 'Consultar' },
     ],
   },

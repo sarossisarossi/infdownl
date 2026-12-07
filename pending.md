@@ -5,7 +5,7 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
 
 ## AFP (rama `afp`, 2026-12-04)
 
-- Hecho: fila de pestañas AFP con **Consolidar** y **Consultar** (ver `USER_README.md` › AFP).
+- Hecho: fila de pestañas AFP con **CarterasAFP** (antes Consolidar) y **Consultar** (ver `USER_README.md` › AFP).
 - Pendiente: pestaña **Performance** (por definir con el usuario).
 - Pendiente: consolidar `cartera_mensual_2026.csv`, que cambió desde la última consolidación (2026-11-05).
 

@@ -46,7 +46,7 @@ Carteras de los fondos de pensiones, traído de `orchestrator/workspace/AfpBdPyt
 archivo; no se sigue modificando).
 
 - Código en `app/afp/` (consolidación incremental, extracción y `service.py` para la API), API `app/api/afp.py`,
-  job `afp_consolidate` (migración `a1f4c7e2d9b6`), pestañas AFP › Consolidar y Consultar. Tests en `app/tests/afp/`.
+  job `afp_consolidate` (migración `a1f4c7e2d9b6`), pestañas AFP › CarterasAFP y Consultar. Tests en `app/tests/afp/`.
 - Datos: origen `/mnt/data/projects/AfpAnalisis/chistAFP*` (solo lectura), salida en `AfpAnalisis/output`
   (configurable con `AFP_ROOT`).
 - Para volver a `fundamental`: `git switch fundamental`; el valor `afp_consolidate` del enum de jobs queda (no molesta).

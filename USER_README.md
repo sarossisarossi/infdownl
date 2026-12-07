@@ -477,13 +477,13 @@ mezcla USD y CLP) y cada columna de la ficha la muestra; la UPA de algunas chile
 las deslistadas antiguas suelen venir sin estados financieros.
 
 
-## AFP › Consolidar
+## AFP › CarterasAFP
 
 Junta los archivos de cartera de las AFP (`/mnt/data/projects/AfpAnalisis/chistAFP*`) en
 `AfpAnalisis/output/consolidado_afp.parquet`. Los archivos de origen nunca se modifican.
 
 1. Copiar el archivo nuevo (o el que se actualizó) a la carpeta `chistAFP_*` que corresponda.
-2. Abrir AFP › Consolidar: la tabla marca los archivos **nuevos** o **modificados**.
+2. Abrir AFP › CarterasAFP: la tabla marca los archivos **nuevos** o **modificados**.
 3. Presionar **Consolidar**. Solo se procesan esos archivos y luego se rearma el parquet (unos minutos). El avance
    se ve en la misma pestaña y el log completo queda en Jobs; las líneas `REVISAR:` son avisos para mirar.
 
