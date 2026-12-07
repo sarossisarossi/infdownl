@@ -330,3 +330,60 @@ def eodhd_bulk(ctx: JobContext, exchange_code: str, start: str, end: str, kinds:
                       cancelled=ctx.is_cancelled, job_id=str(ctx.job_id))
     finally:
         _eodhd_bulk_lock.release()
+
+
+_afp_lock = threading.Lock()
+
+
+@register(JobType.afp_consolidate)
+def afp_consolidate(ctx: JobContext, rebuild: bool = False, allow_overlap: bool = False) -> None:
+    """Pestaña AFP → Consolidar: procesa los archivos nuevos o modificados de chistAFP* y rearma
+    consolidado_afp.parquet (mismo código que `python -m app.afp.cli`). Uno a la vez."""
+    from app.afp import service
+    from app.afp.consolidate import SourceFileError
+    from app.afp.update import UpdateError, update
+
+    if not _afp_lock.acquire(blocking=False):
+        ctx.log("ya hay una consolidación AFP en curso; esta ejecución no hace nada")
+        return
+    try:
+        root, output = service.paths()
+        if not root.is_dir():
+            raise RuntimeError(f"no existe la carpeta de origen: {root}")
+        ctx.log(f"origen: {root}\nsalida: {output}\nmodo: {'reconstrucción completa' if rebuild else 'incremental'}"
+                f"{' (acepta fechas repetidas)' if allow_overlap else ''}")
+        from app.afp.update import classify_files, load_manifest
+
+        items = classify_files(root, load_manifest(output), force=rebuild)["items"]
+        total = sum(1 for i in items if i["status"] != "unchanged")
+        done = [0]
+
+        def progress(msg: str) -> None:
+            ctx.log(msg)
+            if msg.startswith("["):
+                done[0] += 1
+                ctx.set_progress(done[0], max(total, done[0]))
+
+        try:
+            report, total_rows = update(root, output, report_path=service.report_path(output), force=rebuild,
+                                        allow_overlap=allow_overlap, progress=progress)
+        except UpdateError as exc:
+            raise RuntimeError(f"actualización rechazada, no se cambió nada: {exc}") from exc
+        except SourceFileError as exc:
+            raise RuntimeError(str(exc)) from exc
+        info = report["update"]
+        ctx.log(f"\nnuevos: {len(info['new'])} | reemplazados: {len(info['replaced'])} | "
+                f"sin cambios: {info['unchanged']} | filas agregadas: {info['rows_added']:,} | "
+                f"parquet rearmado: {'sí' if info['output_rebuilt'] else 'no (ya estaba al día)'}")
+        for k in info["new"]:
+            ctx.log(f"  + {k}")
+        for k in info["replaced"]:
+            ctx.log(f"  ~ {k}")
+        dropped = report.get("dropped_rows_total") or 0
+        if dropped:
+            ctx.log(f"AVISO: {dropped} líneas que no son datos fueron descartadas (detalle en el reporte)")
+        for w in info["warnings"]:
+            ctx.log(f"REVISAR: {w}")
+        ctx.log(f"total de filas en el parquet: {total_rows:,}")
+    finally:
+        _afp_lock.release()

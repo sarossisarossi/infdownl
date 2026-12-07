@@ -7,7 +7,7 @@ export type JobType =
   | 'backfill_filesbb'
   | 'load_dividendos'
   | 'safp_download'
-  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk' | 'eodhd_fund'
+  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk' | 'eodhd_fund' | 'afp_consolidate'
 export type JobStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 export interface Document {
@@ -696,6 +696,64 @@ const setInflight = (d: number) => {
   busyListeners.forEach((fn) => fn(inflight))
 }
 
+// ---- AFP (carteras): pestañas Consolidar y Consultar
+export interface AfpFile { key: string; status: 'new' | 'changed' | 'unchanged'; size_mb: number; rows: number | null; processed_at: string | null }
+export interface AfpHistory { timestamp: string; new: string[]; replaced: string[]; rows_added: number; total_rows: number }
+export interface AfpStatus {
+  root: string
+  output: string
+  root_exists: boolean
+  folders: string[]
+  files: AfpFile[]
+  missing: string[]
+  pending: number
+  parquet: { rows: number; size_mb: number; modified: number; first_date: string | null; last_date: string | null; manifest: string } | null
+  history: AfpHistory[]
+  last_job: Job | null
+  running: boolean
+}
+export interface AfpValues { afp: string[]; fondo: string[]; instrumento: string[]; fechas: string[] }
+export interface AfpFilters { afp: string[]; fondo: string[]; instrumento: string[]; fecha: string; texto: string }
+export interface AfpRow {
+  fecha: string; afp: string; tipo_de_fondo: string; tipo_de_instrumento: string; nemotecnico_del_instrumento: string | null
+  nombre_del_emisor: string | null; nacionalidad_del_emisor: string | null; unidad_de_reajuste_de_moneda: string | null
+  unidades: number | null; precio: number | null; inversion: number | null; grupo_economico: string | null
+}
+export interface AfpQueryResult {
+  filters: Record<string, string[]>
+  rows: number
+  months: string[] // meses del período con datos ('YYYY-MM')
+  // la inversión es un saldo a fin de mes en pesos: último mes, primer mes y promedio de los totales mensuales
+  inversion_last: number | null
+  inversion_first: number | null
+  inversion_avg: number | null
+  by_afp: { afp: string; filas: number; inversion_last: number | null; inversion_first: number | null; inversion_avg: number }[]
+  preview: AfpRow[]
+  excel_limit: number
+}
+
+export type AfpPivotRows = 'afp' | 'fondo' | 'afp_fondo' | 'nemo'
+export type AfpPivotValue = 'inversion' | 'unidades' | 'precio'
+export interface AfpPivot {
+  filters: Record<string, string[]>
+  dims: string[]
+  months: string[] // 'YYYY-MM'
+  rows: { key: (string | null)[]; values: Record<string, number | null> }[]
+  total: Record<string, number> // solo para sumas (inversión, unidades)
+  truncated: number
+}
+
+export function afpExportUrl(f: AfpFilters, sep = ';'): string {
+  const q = new URLSearchParams()
+  f.afp.forEach((v) => q.append('afp', v))
+  f.fondo.forEach((v) => q.append('fondo', v))
+  f.instrumento.forEach((v) => q.append('instrumento', v))
+  if (f.fecha.trim()) q.set('fecha', f.fecha.trim())
+  if (f.texto.trim()) q.set('texto', f.texto.trim())
+  q.set('sep', sep)
+  return `/api/afp/export?${q}`
+}
+
 async function request<T>(path: string, init?: RequestInit, quiet = false): Promise<T> {
   if (!quiet) setInflight(1)
   try {
@@ -714,6 +772,27 @@ async function request<T>(path: string, init?: RequestInit, quiet = false): Prom
 }
 
 export const api = {
+  afpStatus() {
+    return request<AfpStatus>('/afp/status')
+  },
+  afpConsolidate(rebuild = false, allow_overlap = false) {
+    return request<{ job_id: string }>('/afp/consolidate', { method: 'POST', body: JSON.stringify({ rebuild, allow_overlap }) })
+  },
+  afpPivot(f: AfpFilters, rows: AfpPivotRows, value: AfpPivotValue) {
+    return request<AfpPivot>('/afp/pivot', {
+      method: 'POST',
+      body: JSON.stringify({ ...f, fecha: f.fecha.trim() || null, texto: f.texto.trim() || null, rows, value }),
+    })
+  },
+  afpValues() {
+    return request<AfpValues>('/afp/values')
+  },
+  afpQuery(f: AfpFilters, limit = 200) {
+    return request<AfpQueryResult>('/afp/query', {
+      method: 'POST',
+      body: JSON.stringify({ ...f, fecha: f.fecha.trim() || null, texto: f.texto.trim() || null, limit }),
+    })
+  },
   eodhdExchanges() {
     return request<EodhdExchange[]>('/eodhd/exchanges')
   },

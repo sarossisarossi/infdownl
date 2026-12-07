@@ -475,3 +475,40 @@ Sin Docker es lo mismo en un panel de tmux:
 **Ojo con los datos de EODHD:** la moneda puede cambiar entre períodos (COPEC y SQM-B reportan en USD; MELON
 mezcla USD y CLP) y cada columna de la ficha la muestra; la UPA de algunas chilenas cambia de escala entre años;
 las deslistadas antiguas suelen venir sin estados financieros.
+
+
+## AFP › Consolidar
+
+Junta los archivos de cartera de las AFP (`/mnt/data/projects/AfpAnalisis/chistAFP*`) en
+`AfpAnalisis/output/consolidado_afp.parquet`. Los archivos de origen nunca se modifican.
+
+1. Copiar el archivo nuevo (o el que se actualizó) a la carpeta `chistAFP_*` que corresponda.
+2. Abrir AFP › Consolidar: la tabla marca los archivos **nuevos** o **modificados**.
+3. Presionar **Consolidar**. Solo se procesan esos archivos y luego se rearma el parquet (unos minutos). El avance
+   se ve en la misma pestaña y el log completo queda en Jobs; las líneas `REVISAR:` son avisos para mirar.
+
+Opciones: **reconstruir todo** reprocesa los 31 archivos (por ejemplo, si cambian las reglas de lectura);
+**aceptar fechas repetidas** permite un archivo con fechas que ya están en otro (por defecto se rechaza y no se
+cambia nada, para no duplicar datos).
+
+Por línea de comandos (mismo código): `PYTHONPATH=. .venv/bin/python -m app.afp.cli --dry-run` muestra qué se
+procesaría sin escribir nada; sin `--dry-run` consolida.
+
+## AFP › Consultar
+
+Filtra el parquet consolidado. AFP y fondo: botones, se pueden marcar varios; **Todos** (marcado al abrir) = sin
+filtro. Tipo instrumento: lista, por defecto `ACC` (acciones nacionales). Período: **Desde** y **Hasta** (año y mes;
+mes «Todos» = el año completo, año «—» = sin límite); al abrir quedan los últimos 12 meses con datos. Texto: busca
+en el nemotécnico o el nombre del emisor. Junto a Consultar se ve hasta qué mes llegan los datos.
+
+Resultado: **tabla por mes** (un mes por columna; filas por AFP, fondo, AFP y fondo o nemotécnico; valor inversión
+en millones, unidades o precio promedio; fila Total en las sumas; botón para bajarla en CSV), los indicadores y el resumen por AFP, y las primeras 200 filas.
+
+La inversión es un **saldo a fin de mes en pesos chilenos** (manual, nota 6), así que no se suma entre meses. Los
+indicadores son: inversión al último mes del período, promedio de los totales mensuales, variación del primer al
+último mes y número de filas. El resumen por AFP trae lo mismo por AFP, más su % del total del último mes. Ejemplo: texto `falabella`, ACC, 12 meses, filas AFP →
+cuánto tiene cada AFP en Falabella mes a mes.
+**Descargar CSV** baja todas las columnas de las filas filtradas (separador `;`, con BOM para Excel; avisa si
+pasa el límite de filas de Excel).
+
+Por línea de comandos: `PYTHONPATH=. .venv/bin/python -m app.afp.extract --help`.

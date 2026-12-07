@@ -3,6 +3,12 @@
 Actualizado: 2026-11-27. Resumen del proyecto: `project_summary.md`. Detalle y registro de cambios de
 dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un asistente: `continueprompt.md`.
 
+## AFP (rama `afp`, 2026-12-04)
+
+- Hecho: fila de pestañas AFP con **Consolidar** y **Consultar** (ver `USER_README.md` › AFP).
+- Pendiente: pestaña **Performance** (por definir con el usuario).
+- Pendiente: consolidar `cartera_mensual_2026.csv`, que cambió desde la última consolidación (2026-11-05).
+
 ## Estado al cierre (2026-11-27)
 
 - Ramas: ver `RAMAS.md`. `adddividend` quedó commiteada el 2026-12-02 (dividendos, precios SAFP, retornos,

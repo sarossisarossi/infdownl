@@ -5,7 +5,8 @@
 | `master` | base | Commit inicial (`2377bc8 init`). |
 | `addbordedcases` | antigua | Extractor JSON en Python (`834a886`). |
 | `adddividend` | **cerrada el 2026-12-02**: funciona; no se toca salvo correcciones | Todo lo de abajo. |
-| `fundamental` | **en curso** (desde `adddividend`) | Descarga de los datos fundamentales de las compañías (EODHD). |
+| `fundamental` | en curso (desde `adddividend`); commit `9ab8015` el 2026-12-04 | Descarga de los datos fundamentales de las compañías (EODHD). |
+| `afp` | **en curso** (desde `fundamental`, 2026-12-04) | Carteras AFP: consolidación de `chistAFP*` y consulta (fila de pestañas AFP). |
 
 ## `adddividend`: qué incluye (hasta el 2026-12-02)
 
@@ -38,3 +39,14 @@ Descarga de datos fundamentales de las compañías desde EODHD. Plan aprobado: `
 - Para volver a `adddividend`: `alembic downgrade d8f4b2c6e0a3` (quita las tablas `fund_*`; el valor `eodhd_fund`
   del enum de jobs queda) o restaurar
   `data/backups/mdhub_pre_fundamental_20261202_1959.dump`.
+
+## `afp`
+
+Carteras de los fondos de pensiones, traído de `orchestrator/workspace/AfpBdPython` (ese proyecto queda como
+archivo; no se sigue modificando).
+
+- Código en `app/afp/` (consolidación incremental, extracción y `service.py` para la API), API `app/api/afp.py`,
+  job `afp_consolidate` (migración `a1f4c7e2d9b6`), pestañas AFP › Consolidar y Consultar. Tests en `app/tests/afp/`.
+- Datos: origen `/mnt/data/projects/AfpAnalisis/chistAFP*` (solo lectura), salida en `AfpAnalisis/output`
+  (configurable con `AFP_ROOT`).
+- Para volver a `fundamental`: `git switch fundamental`; el valor `afp_consolidate` del enum de jobs queda (no molesta).

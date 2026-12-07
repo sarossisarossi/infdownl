@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { onBusyChange } from './lib/api'
+import { AfpConsolidatePage } from './pages/AfpConsolidatePage'
+import { AfpQueryPage } from './pages/AfpQueryPage'
 import { AnalysisPage } from './pages/AnalysisPage'
 import { DividendsPage } from './pages/DividendsPage'
 import { DocumentsPage } from './pages/DocumentsPage'
@@ -22,9 +24,9 @@ import { SafpPage } from './pages/SafpPage'
 import { RunPage } from './pages/RunPage'
 import { StockPage } from './pages/StockPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund' | 'afp_consolidar' | 'afp_consultar'
 
-// Tres filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD.
+// Cuatro filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD; carteras AFP.
 const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
   {
     title: 'Dividendos',
@@ -61,6 +63,13 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'eodhd_bulk', label: 'Descarga bulk (por día)' },
       { id: 'eodhd_fund_descarga', label: 'Descarga fundamentales' },
       { id: 'eodhd_fund', label: 'Ver fundamentales' },
+    ],
+  },
+  {
+    title: 'AFP',
+    tabs: [
+      { id: 'afp_consolidar', label: 'Consolidar' },
+      { id: 'afp_consultar', label: 'Consultar' },
     ],
   },
 ]
@@ -114,6 +123,8 @@ function App() {
       {tab === 'eodhd_fund' && <EodhdFundPage />}
       {tab === 'documents' && <DocumentsPage />}
       {tab === 'jobs' && <JobsPage />}
+      {tab === 'afp_consolidar' && <AfpConsolidatePage />}
+      {tab === 'afp_consultar' && <AfpQueryPage />}
       {tab === 'analysis' && <AnalysisPage />}
       {tab === 'dividends' && <DividendsPage />}
       {tab === 'stocks' && <StockPage />}

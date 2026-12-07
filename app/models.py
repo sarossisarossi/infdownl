@@ -48,6 +48,7 @@ class JobType(str, enum.Enum):
     eodhd_div = "eodhd_div"
     eodhd_bulk = "eodhd_bulk"
     eodhd_fund = "eodhd_fund"
+    afp_consolidate = "afp_consolidate"
 
 
 class JobStatus(str, enum.Enum):
