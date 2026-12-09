@@ -49,4 +49,7 @@ archivo; no se sigue modificando).
   job `afp_consolidate` (migración `a1f4c7e2d9b6`), pestañas AFP › CarterasAFP y Consultar. Tests en `app/tests/afp/`.
 - Datos: origen `/mnt/data/projects/AfpAnalisis/chistAFP*` (solo lectura), salida en `AfpAnalisis/output`
   (configurable con `AFP_ROOT`).
-- Para volver a `fundamental`: `git switch fundamental`; el valor `afp_consolidate` del enum de jobs queda (no molesta).
+- Pestaña ConsolidaAfp: cartera agregada de spensiones.cl (`app/afp/agregada.py`, job `afp_agregada`, migración
+  `b2e5d8f1a4c7`). Copia solo ACC del parquet de carteras para consultas rápidas.
+- Para volver a `fundamental`: `git switch fundamental`; los valores `afp_consolidate` y `afp_agregada` del enum de
+  jobs quedan (no molestan).

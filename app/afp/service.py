@@ -36,6 +36,42 @@ def report_path(output: Path) -> Path:
     return output.with_suffix(output.suffix + ".report.json")
 
 
+# ----------------------------------------------- copia solo acciones nacionales
+ACC = "ACC"
+
+
+def acc_path(output: Path) -> Path:
+    """Copia de consolidado_afp.parquet con solo tipo_de_instrumento = ACC (~2 % de las filas, ~35x más rápida)."""
+    return output.with_name(output.stem + "_acc.parquet")
+
+
+def acc_up_to_date(output: Path) -> bool:
+    acc = acc_path(output)
+    return output.exists() and acc.exists() and acc.stat().st_mtime_ns >= output.stat().st_mtime_ns
+
+
+def build_acc_subset(output: Path) -> int:
+    """Rearma la copia ACC desde el parquet consolidado (escritura a temporal + reemplazo). Devuelve las filas."""
+    acc, tmp = acc_path(output), acc_path(output).with_suffix(".parquet.tmp")
+    table = ds.dataset(str(output), format="parquet").to_table(filter=ds.field("tipo_de_instrumento") == ACC)
+    pq.write_table(table, str(tmp), compression="snappy")
+    tmp.replace(acc)
+    return table.num_rows
+
+
+_acc_lock = threading.Lock()
+
+
+def _dataset_for(output: Path, instrumento: list[str] | None) -> ds.Dataset:
+    """Si el filtro es exactamente ACC usa la copia ACC (la rearma si quedó atrás del parquet grande)."""
+    if instrumento and [i.upper() for i in instrumento] == [ACC] and output.exists():
+        with _acc_lock:
+            if not acc_up_to_date(output):
+                build_acc_subset(output)
+        return ds.dataset(str(acc_path(output)), format="parquet")
+    return _dataset(output)
+
+
 # ------------------------------------------------------------------ estado
 def status() -> dict:
     """Carpetas de origen, archivos nuevos/modificados respecto del manifest y datos del parquet."""
@@ -62,7 +98,7 @@ def status() -> dict:
         fechas = _date_range(output)
         out["parquet"] = {"rows": meta.num_rows, "size_mb": round(output.stat().st_size / 1e6, 1),
                           "modified": output.stat().st_mtime, "first_date": fechas[0], "last_date": fechas[1],
-                          "manifest": str(manifest_path(output))}
+                          "manifest": str(manifest_path(output)), "acc_up_to_date": acc_up_to_date(output)}
     return out
 
 
@@ -121,7 +157,7 @@ def build_expression(dataset: ds.Dataset, afp: list[str] | None, fondo: list[str
 
 def query(afp=None, fondo=None, instrumento=None, fecha=None, texto=None, limit: int = 200) -> dict:
     _, output = paths()
-    dataset = _dataset(output)
+    dataset = _dataset_for(output, instrumento)
     expr, described = build_expression(dataset, afp, fondo, instrumento, fecha, texto)
     table = dataset.to_table(columns=["afp", "fecha", "inversion"], filter=expr)
     total = table.num_rows
@@ -171,7 +207,7 @@ def pivot(afp=None, fondo=None, instrumento=None, fecha=None, texto=None, rows: 
     if rows not in PIVOT_ROWS or value not in PIVOT_VALUES:
         raise FilterError(f"filas o valor no válidos: {rows}, {value}")
     _, output = paths()
-    dataset = _dataset(output)
+    dataset = _dataset_for(output, instrumento)
     expr, described = build_expression(dataset, afp, fondo, instrumento, fecha, texto)
     dims = PIVOT_ROWS[rows]
     table = dataset.to_table(columns=[*dims, "fecha", value], filter=expr)
@@ -201,7 +237,7 @@ def export_csv(afp=None, fondo=None, instrumento=None, fecha=None, texto=None, s
     """CSV con todas las columnas de las filas filtradas, por bloques (no se arma en memoria).
     Con BOM para que Excel lea bien los acentos, igual que extract.py."""
     _, output = paths()
-    dataset = _dataset(output)
+    dataset = _dataset_for(output, instrumento)
     expr, _ = build_expression(dataset, afp, fondo, instrumento, fecha, texto)
     yield b"\xef\xbb\xbf"
     first = True

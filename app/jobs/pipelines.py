@@ -385,5 +385,59 @@ def afp_consolidate(ctx: JobContext, rebuild: bool = False, allow_overlap: bool 
         for w in info["warnings"]:
             ctx.log(f"REVISAR: {w}")
         ctx.log(f"total de filas en el parquet: {total_rows:,}")
+        if not service.acc_up_to_date(output):
+            ctx.log(f"copia solo acciones (ACC): {service.build_acc_subset(output):,} filas → {service.acc_path(output).name}")
     finally:
         _afp_lock.release()
+
+
+_afp_agg_lock = threading.Lock()
+
+
+@register(JobType.afp_agregada)
+def afp_agregada(ctx: JobContext, desde: str | None = None, hasta: str | None = None, download: bool = True,
+                 redownload: bool = False, consolidate: bool = True, rebuild: bool = False) -> None:
+    """Pestaña AFP → ConsolidaAfp: baja de spensiones.cl los zips de la cartera agregada de los meses desde..hasta
+    (AAAAMM; salta los que ya están salvo `redownload`) y consolida todos los zips en cartera_agregada.parquet.
+    Uno a la vez; se puede cancelar entre meses."""
+    import time as _time
+
+    from app.afp import agregada as A
+
+    if not _afp_agg_lock.acquire(blocking=False):
+        ctx.log("ya hay una descarga o consolidación de la cartera agregada en curso; esta ejecución no hace nada")
+        return
+    try:
+        zdir, output = A.paths()
+        delay = get_settings().afp_agg_delay_seconds
+        failed: list[str] = []
+        if download:
+            session = A.new_session()
+            available = A.site_periods(session)
+            wanted = [p for p in available if (not desde or p >= desde) and (not hasta or p <= hasta)]
+            have = set(A.local_periods(zdir)) if zdir.exists() else set()
+            todo = wanted if redownload else [p for p in wanted if p not in have]
+            ctx.log(f"sitio: {len(available)} meses ({available[0]}..{available[-1]}); pedidos {len(wanted)}; "
+                    f"ya descargados {len(wanted) - len(todo)}; a bajar {len(todo)}")
+            for n, p in enumerate(todo, 1):
+                if ctx.is_cancelled():
+                    ctx.log("cancelado: se detiene la descarga")
+                    return
+                _time.sleep(delay)
+                try:
+                    f = A.download_period(session, p, zdir, delay=delay)
+                    ctx.log(f"[{n}/{len(todo)}] {p}: {f.stat().st_size / 1e3:,.0f} KB")
+                except Exception as exc:  # un mes que falla no detiene los demás
+                    failed.append(p)
+                    ctx.log(f"[{n}/{len(todo)}] {p}: ERROR {exc}")
+                ctx.set_progress(n, len(todo))
+        if consolidate and not ctx.is_cancelled():
+            ctx.log("consolidando…")
+            r = A.consolidate(zdir, output, log=ctx.log, progress=ctx.set_progress, force=rebuild)
+            ctx.log(f"parquet: {r['periods']} meses, {r['rows']:,} valores; procesados ahora {len(r['processed'])}; "
+                    f"rearmado: {'sí' if r['rebuilt'] else 'no (ya estaba al día)'}")
+        if failed:
+            raise RuntimeError(f"no se pudieron bajar {len(failed)} meses: {', '.join(failed)} (se reintentan en la "
+                               f"próxima ejecución)")
+    finally:
+        _afp_agg_lock.release()

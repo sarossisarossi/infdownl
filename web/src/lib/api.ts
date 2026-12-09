@@ -7,7 +7,7 @@ export type JobType =
   | 'backfill_filesbb'
   | 'load_dividendos'
   | 'safp_download'
-  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk' | 'eodhd_fund' | 'afp_consolidate'
+  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk' | 'eodhd_fund' | 'afp_consolidate' | 'afp_agregada'
 export type JobStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 export interface Document {
@@ -743,6 +743,20 @@ export interface AfpPivot {
   truncated: number
 }
 
+export interface AfpAgregadaStatus {
+  folder: string
+  output: string
+  local: string[] // AAAAMM descargados
+  pending_consolidation: string[]
+  parquet: { rows: number; size_mb: number; modified: number } | null
+  site: string[] | null // meses disponibles en el sitio
+  site_error: string | null
+  missing: string[] // en el sitio y no descargados
+  last_job: Job | null
+  running: boolean
+}
+export interface AfpAgregadaRun { desde: string | null; hasta: string | null; download: boolean; redownload: boolean; consolidate: boolean; rebuild: boolean }
+
 export function afpExportUrl(f: AfpFilters, sep = ';'): string {
   const q = new URLSearchParams()
   f.afp.forEach((v) => q.append('afp', v))
@@ -783,6 +797,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ...f, fecha: f.fecha.trim() || null, texto: f.texto.trim() || null, rows, value }),
     })
+  },
+  afpAgregadaStatus(refresh = false) {
+    return request<AfpAgregadaStatus>(`/afp/agregada/status${refresh ? '?refresh=true' : ''}`)
+  },
+  afpAgregadaRun(body: AfpAgregadaRun) {
+    return request<{ job_id: string }>('/afp/agregada/run', { method: 'POST', body: JSON.stringify(body) })
   },
   afpValues() {
     return request<AfpValues>('/afp/values')

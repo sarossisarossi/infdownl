@@ -96,3 +96,23 @@ def test_pivot_months_as_columns(source_tree, monkeypatch):
     p2 = client.post("/api/afp/pivot", json={"rows": "afp_fondo", "value": "precio"}).json()
     assert p2["dims"] == ["afp", "tipo_de_fondo"] and p2["total"] == {}
     assert client.post("/api/afp/pivot", json={"rows": "otra"}).status_code == 400
+
+
+def test_acc_copy_is_built_and_gives_same_answer(source_tree, monkeypatch):
+    # el árbol sintético no trae ACC: la copia se prueba con otro tipo que sí está
+    monkeypatch.setattr(get_settings(), "afp_root", source_tree)
+    _, output = service.paths()
+    pipelines.afp_consolidate(FakeCtx())
+    target = service.values()["instrumento"][0]
+    monkeypatch.setattr(service, "ACC", target)
+    output.touch()  # el parquet grande queda más nuevo que la copia → hay que rearmarla
+    ctx = FakeCtx()
+    pipelines.afp_consolidate(ctx)
+    assert any("copia solo acciones (ACC)" in line for line in ctx.lines)
+    assert service.acc_up_to_date(output)
+
+    import pyarrow.dataset as ds
+    full = ds.dataset(str(output)).count_rows(filter=ds.field("tipo_de_instrumento") == target)
+    fast = service.query(instrumento=[target], limit=5)
+    assert fast["rows"] == full > 0
+    assert {r["tipo_de_instrumento"] for r in fast["preview"]} == {target}

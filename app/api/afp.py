@@ -90,3 +90,61 @@ def afp_export(afp: list[str] = Query([]), fondo: list[str] = Query([]), instrum
     return StreamingResponse(service.export_csv(afp, fondo, instrumento, fecha, texto, sep),
                              media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ------------------------------------------------- ConsolidaAfp: cartera agregada (spensiones.cl)
+_site_cache: dict[str, Any] = {"at": 0.0, "periods": None, "error": None}
+
+
+def _site_periods(refresh: bool = False) -> tuple[list[str] | None, str | None]:
+    """Meses del listbox del sitio, con caché de 1 hora (cada carga de la pestaña no debe ir al sitio)."""
+    import time
+
+    from app.afp import agregada as A
+
+    if refresh or _site_cache["periods"] is None or time.time() - _site_cache["at"] > 3600:
+        try:
+            _site_cache.update(periods=A.site_periods(A.new_session()), error=None, at=time.time())
+        except Exception as exc:
+            _site_cache.update(error=f"no se pudo leer el sitio: {exc}", at=time.time())
+    return _site_cache["periods"], _site_cache["error"]
+
+
+@router.get("/agregada/status")
+def afp_agregada_status(refresh: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+    from app.afp import agregada as A
+
+    out = A.status()
+    site, err = _site_periods(refresh)
+    out["site"] = site
+    out["site_error"] = err
+    out["missing"] = [p for p in (site or []) if p not in set(out["local"])]
+    last = db.query(Job).filter(Job.type == JobType.afp_agregada).order_by(Job.created_at.desc()).first()
+    out["last_job"] = JobOut.model_validate(last).model_dump(mode="json") if last else None
+    out["running"] = bool(last and last.status in (JobStatus.pending, JobStatus.running))
+    return out
+
+
+class AgregadaIn(BaseModel):
+    desde: str | None = None  # AAAAMM
+    hasta: str | None = None
+    download: bool = True
+    redownload: bool = False
+    consolidate: bool = True
+    rebuild: bool = False
+
+
+@router.post("/agregada/run")
+def afp_agregada_run(body: AgregadaIn, db: Session = Depends(get_db)):
+    import re
+
+    for v in (body.desde, body.hasta):
+        if v and not re.fullmatch(r"\d{6}", v):
+            raise HTTPException(400, f"mes no válido: {v} (AAAAMM)")
+    if body.desde and body.hasta and body.desde > body.hasta:
+        raise HTTPException(400, "desde es posterior a hasta")
+    running = db.query(Job).filter(Job.type == JobType.afp_agregada,
+                                   Job.status.in_([JobStatus.pending, JobStatus.running])).first()
+    if running:
+        raise HTTPException(409, f"ya hay una ejecución en curso (job {running.id})")
+    return {"job_id": submit_job(JobType.afp_agregada, body.model_dump())}

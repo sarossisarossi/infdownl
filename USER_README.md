@@ -494,6 +494,28 @@ cambia nada, para no duplicar datos).
 Por línea de comandos (mismo código): `PYTHONPATH=. .venv/bin/python -m app.afp.cli --dry-run` muestra qué se
 procesaría sin escribir nada; sin `--dry-run` consolida.
 
+## AFP › ConsolidaAfp
+
+Cartera **agregada** de los Fondos de Pensiones que publica la Superintendencia de Pensiones
+(spensiones.cl › Centro de Estadísticas › Estadísticas financieras › «2. Cartera de inversiones agregada»): un zip
+por mes, desde 2008/09, con un XML de ~30 cuadros (por fondo, por AFP, por instrumento, sector, zona, moneda,
+emisor, forwards, swaps…) en millones de dólares, pesos y porcentaje.
+
+1. Elegir **Desde** y **Hasta** (los meses que ofrece el sitio).
+2. **Descargar N meses y consolidar**: baja solo los que faltan (o todos con «volver a bajar los que ya están»),
+   con 3 s de pausa entre pedidos (el histórico completo ≈ 25 min), y luego consolida. Un mes que falla no detiene
+   los demás; queda en el log y se reintenta en la próxima ejecución. Se puede cancelar desde Jobs.
+3. **Solo consolidar**: vuelve a armar el parquet con los zips que ya están.
+
+Archivos: zips en `/mnt/data/projects/AfpAnalisis/cartera_agregada/`, parquet en
+`AfpAnalisis/output/cartera_agregada.parquet` (una fila por valor: periodo, cuadro, título, sección p. ej.
+`tipofondo=A`, fila, glosa, detalle, tipo de columna, columna, medida, valor). Los cuadros cambian con los años
+(2008 trae 26), por eso el formato largo.
+
+Cómo baja cada mes (por si el sitio cambia): página del mes `loadCarAgr.php?…&periodo=AAAAMM` → primer enlace
+`GetFile_v2.0.php?param=…` (cifrado, cambia por mes). El sitio exige la cabecera Referer; sin ella responde vacío
+o 403.
+
 ## AFP › Consultar
 
 Filtra el parquet consolidado. AFP y fondo: botones, se pueden marcar varios; **Todos** (marcado al abrir) = sin

@@ -6,8 +6,31 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
 ## AFP (rama `afp`, 2026-12-04)
 
 - Hecho: fila de pestañas AFP con **CarterasAFP** (antes Consolidar) y **Consultar** (ver `USER_README.md` › AFP).
+- Hecho: pestaña **ConsolidaAfp** (cartera agregada de spensiones.cl, 2008/09 en adelante) y copia solo ACC
+  (`consolidado_afp_acc.parquet`) que usa Consultar cuando el tipo es ACC.
+- Pendiente: bajar el histórico completo de la cartera agregada (probado con 2026/09 y 2026/10).
+- Pendiente: consultar la cartera agregada (por ahora solo se descarga y consolida).
 - Pendiente: pestaña **Performance** (por definir con el usuario).
 - Pendiente: consolidar `cartera_mensual_2026.csv`, que cambió desde la última consolidación (2026-11-05).
+
+## Fundamentales EODHD: ficha completa e historial de snapshots (acordado 2026-12-09, después de AFP)
+
+Hoy la ficha se pide con `filter` (`app/ingest/eodhd_fund.py:41`) y tanto el `.json.gz` crudo como
+`eodhd.fund_snapshot` se **sobrescriben** en cada descarga: solo queda la última. Decisión del usuario: **no pisar
+nada, guardar historial**.
+
+1. Quitar el `filter`: la ficha completa cuesta lo mismo (10 llamadas) y pesa ~3 KB gzip más (probe AAPL: 97 → 100 KB).
+   Suma `InsiderTransactions`, `Holders`, `AnalystRatings` y `ESGScores` (confirmar las dos últimas con una ficha real).
+2. Crudo con fecha en el nombre (p. ej. `US/AAPL/2026-12-09.json.gz`), sin sobrescribir. ~4,5 GB por vuelta completa.
+3. Snapshot histórico: una fila por empresa **y fecha de descarga** (`fetched_at` en la clave) con `highlights`,
+   `valuation`, `shares_stats`, `technicals`, `splits_dividends`, `earnings_trend` y `analyst_ratings`. La vista
+   "vigente" pasa a ser la última fila de cada empresa.
+4. Tablas nuevas `InsiderTransactions` (fecha de transacción y de reporte) y `Holders` (fecha de reporte por
+   tenedor), con clave natural para no duplicar entre descargas.
+5. `AnalystRatings` de EODHD trae solo promedio (`Rating`, `TargetPrice`) y conteos por recomendación; sin
+   máximo/mínimo/mediana ni fecha propia: la fecha de descarga es la única referencia temporal.
+6. Las ~47.000 fichas actuales no traen estas secciones: se completan al refrescar cada empresa, o con una vuelta
+   completa (~470.000 llamadas, ~5 días). **Preguntar antes** de lanzar la vuelta completa.
 
 ## Estado al cierre (2026-11-27)
 
