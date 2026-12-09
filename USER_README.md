@@ -534,3 +534,67 @@ cuánto tiene cada AFP en Falabella mes a mes.
 pasa el límite de filas de Excel).
 
 Por línea de comandos: `PYTHONPATH=. .venv/bin/python -m app.afp.extract --help`.
+
+## AFP › Ranking acciones
+
+Para un **fondo** (A…E) y un **mes**, un ranking de las acciones nacionales (ACC) en la cartera de cada AFP: un
+gráfico por AFP, uno al lado del otro, y a la derecha el **Total** de todas las AFP. Cada fila: puesto, nemotécnico,
+barra y valor; el mouse sobre una acción la resalta en todos los gráficos (y muestra el emisor).
+
+- **Valor**: monto (millones de $), % del fondo (sobre toda la cartera del fondo de esa AFP) o % de la cartera en
+  acciones (sobre lo invertido en ACC).
+- **Mostrar**: todas, las XX mayores o las XX menores.
+- **Mes**: lista, ◀ ▶, deslizador y **▶ Animar** (avanza mes a mes para ver cómo cambia el ranking). Hay datos por
+  fondo desde 2002-09.
+- **Misma escala**: las barras se comparan entre AFP (en monto el total usa su propia escala).
+
+- **Peso activo** (vs industria sin la AFP, o vs promedio de las AFP): peso de la acción en la AFP menos su peso en
+  el benchmark, en puntos porcentuales; barras a la derecha = sobreponderada, a la izquierda = subponderada. Incluye
+  las acciones del benchmark que la AFP no tiene. «Mayores/menores» pasan a ser las más sobre/subponderadas.
+- **Inversión activa** (cabecera de cada gráfico y gráfico de evolución abajo): ½ Σ |peso en la AFP − peso en el
+  benchmark|, sobre la cartera de acciones; 0 % = igual al benchmark, 100 % = nada en común. Dos benchmarks:
+  **industria sin la AFP** (las demás AFP sumadas, ponderadas por monto) y **promedio de las AFP del mes** (promedio
+  simple de los pesos, cada AFP pesa igual, ella incluida). En el gráfico de evolución, clic en un punto = ir a ese mes.
+- **Exportar**: imagen PNG del mes, o **animación en video** (MP4 si el navegador lo permite, si no WebM) entre dos
+  meses, con los segundos por mes elegidos. Dibuja todos los gráficos completos (no lo que cabe en la ventana) con los
+  filtros de la pantalla. En el video cada AFP queda **siempre en el mismo lugar**: primero las vigentes al final del
+  rango (por tamaño en ese mes) y después las que desaparecieron; en los meses en que una AFP no existe su gráfico
+  queda vacío con "Sin cartera este mes". La grabación dura lo mismo que el video y conviene dejar la pestaña visible mientras graba.
+
+Sale de la copia solo ACC del parquet de carteras; el total del fondo, del parquet completo (la primera vez tarda
+~2 s, después queda en memoria).
+
+**Inversión activa guardada.** Al consolidar CarterasAFP (o la primera vez que se pide el CSV, si quedó atrás) se
+guardan junto al parquet dos archivos con todos los meses y fondos:
+
+- `consolidado_afp_inversion_activa.parquet` (~10 mil filas): por mes, fondo y AFP (y `total`): `total_fondo`,
+  `total_acc` ($), `n_acciones`, `activo_ind` y `activo_prom` (%; el total solo tiene `activo_prom`).
+- `consolidado_afp_peso_activo.parquet` (~800 mil filas): por mes, fondo, AFP y acción: `inversion` ($), `peso`,
+  `bench_ind`, `bench_prom` (% de la cartera de acciones) y `activo_ind`, `activo_prom` (peso − benchmark, en
+  puntos porcentuales). Incluye las acciones del benchmark que la AFP no tiene (peso 0), así ½ Σ |activo| da la
+  inversión activa.
+
+Debajo del gráfico de inversión activa hay enlaces para bajarlos en CSV (separador `;`, decimales con punto): la
+inversión activa del fondo, el peso activo por acción del fondo y la inversión activa de todos los fondos.
+
+## AFP › Consultar agregada
+
+Muestra los cuadros de la cartera agregada (lo que baja ConsolidaAfp, desde 2008/09). Se elige:
+
+- **Cuadro**: los ~30 cuadros de la Superintendencia (p. ej. 9 = acciones nacionales por fondo, 2 = cartera por
+  AFP). Los derivados que hasta 2012-03 eran los cuadros 25 y 26 aparecen dentro del 27 y 28, para que la serie
+  siga; el 25 y 26 empiezan en 2012-04 (inversión en el extranjero por emisor).
+- **Sección** (si el cuadro se divide): Total, Fondo A…E, tipo de emisor, moneda.
+- **Medida**: millones de US$, millones de $, porcentaje, % sobre el emisor, tasa, plazo (según el cuadro).
+- **Columnas**: fondos, AFP, instrumentos o zonas; por defecto TOTAL; «Todas» = sin filtro.
+- **Desde / Hasta** (por defecto los últimos 12 meses; «Solo un mes» y «Todo»), y texto que busca en la glosa o el
+  nemotécnico.
+
+Con **un mes** se ve el cuadro como lo publica el sitio (glosas × columnas). Con **varios meses**, una fila por
+glosa (y columna, si hay varias) con los meses en las columnas y la variación del primer al último mes en los
+montos. Botón para bajar la tabla en CSV. Se muestran hasta 500 filas.
+
+Glosas repetidas: el XML no tiene jerarquía, así que la misma glosa puede aparecer dos veces (ACC en instituciones
+financieras y en empresas; DERIVADOS nacional y extranjero). Se les agrega el contexto entre paréntesis, el grupo
+(`SWAP NACIONAL DE MONEDA › BANCO X`), la unidad (`BCS · UF`) o el nemotécnico, siempre igual en todos los meses
+para que la serie no se corte. La primera consulta de un cuadro tarda 1 a 4 s; después queda en memoria.

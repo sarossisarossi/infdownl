@@ -386,4 +386,6 @@ body.busy * {
 .fund-tooltip { position: absolute; top: 0.5rem; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
   padding: 0.35rem 0.5rem; font-size: 0.8rem; white-space: nowrap; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15); z-index: 2; }
 .fund button.active { font-weight: 700; border-color: currentColor; }
+/* --- AFP: botones de selección (fondo, AFP, columnas, benchmark) --- */
+.afp button.active { font-weight: 700; border-color: currentColor; background: var(--bg-alt); }
 .fund tr.selected td { background: var(--bg-alt); }

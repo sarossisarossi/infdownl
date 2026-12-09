@@ -755,7 +755,56 @@ export interface AfpAgregadaStatus {
   last_job: Job | null
   running: boolean
 }
+export interface AfpCuadro {
+  tema: number
+  titulo: string
+  desde: string // 'YYYY-MM'
+  hasta: string
+  meses: number
+  secciones: { value: string; label: string }[]
+  medidas: string[]
+  columnas: string[]
+}
+export interface AfpSerieQuery {
+  tema: number; seccion: string; medida: string | null; columnas: string[]; desde: string | null; hasta: string | null; texto: string | null
+}
+export interface AfpSerie {
+  tema: number
+  titulo: string
+  subtitulo: string | null
+  medida: string
+  months: string[]
+  columnas: string[]
+  rows: { etiqueta: string; columna: string; values: Record<string, number> }[]
+  truncated: boolean
+  n_rows: number
+}
+export interface AfpRankingItem {
+  nemo: string
+  emisor: string | null
+  inversion: number // $ (0 en faltantes)
+  bench_ind: number | null // peso en la industria sin esta AFP, %
+  bench_prom: number | null // peso promedio de las AFP del mes, %
+}
+export interface AfpRankingPanel {
+  afp: string // código ('hab'…) o 'total'
+  total_fondo: number // $ (pesos)
+  total_acc: number
+  items: AfpRankingItem[]
+  faltantes: AfpRankingItem[] // acciones del benchmark que esta AFP no tiene
+  activo_ind: number | null // inversión activa vs industria sin ella, %
+  activo_prom: number | null // vs promedio simple de las AFP del mes, %
+}
+export interface AfpActivoSerie { fondo: string; meses: string[]; afps: Record<string, { ind: (number | null)[]; prom: (number | null)[] }> }
+export interface AfpRanking { fondo: string; mes: string; meses: string[]; fondos: string[]; afps: AfpRankingPanel[]; total: AfpRankingPanel }
 export interface AfpAgregadaRun { desde: string | null; hasta: string | null; download: boolean; redownload: boolean; consolidate: boolean; rebuild: boolean }
+
+/** CSV de la inversión activa guardada: 'resumen' (por AFP y mes) o 'acciones' (peso activo por acción). */
+export function afpActivoExportUrl(tabla: 'resumen' | 'acciones', fondo?: string, sep = ';'): string {
+  const q = new URLSearchParams({ tabla, sep })
+  if (fondo) q.set('fondo', fondo)
+  return `/api/afp/ranking/activo/export?${q}`
+}
 
 export function afpExportUrl(f: AfpFilters, sep = ';'): string {
   const q = new URLSearchParams()
@@ -803,6 +852,18 @@ export const api = {
   },
   afpAgregadaRun(body: AfpAgregadaRun) {
     return request<{ job_id: string }>('/afp/agregada/run', { method: 'POST', body: JSON.stringify(body) })
+  },
+  afpRanking(fondo: string, mes?: string) {
+    return request<AfpRanking>(`/afp/ranking?fondo=${encodeURIComponent(fondo)}${mes ? `&mes=${mes}` : ''}`, undefined, true)
+  },
+  afpActivo(fondo: string) {
+    return request<AfpActivoSerie>(`/afp/ranking/activo?fondo=${encodeURIComponent(fondo)}`)
+  },
+  afpCuadros() {
+    return request<AfpCuadro[]>('/afp/agregada/cuadros')
+  },
+  afpSerie(q: AfpSerieQuery) {
+    return request<AfpSerie>('/afp/agregada/serie', { method: 'POST', body: JSON.stringify(q) })
   },
   afpValues() {
     return request<AfpValues>('/afp/values')

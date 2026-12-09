@@ -116,3 +116,102 @@ def test_acc_copy_is_built_and_gives_same_answer(source_tree, monkeypatch):
     fast = service.query(instrumento=[target], limit=5)
     assert fast["rows"] == full > 0
     assert {r["tipo_de_instrumento"] for r in fast["preview"]} == {target}
+
+
+def test_ranking_by_afp(source_tree, monkeypatch):
+    # el árbol sintético no trae ACC: se usa otro tipo de instrumento como si fuera ACC
+    monkeypatch.setattr(get_settings(), "afp_root", source_tree)
+    pipelines.afp_consolidate(FakeCtx())
+    target = service.values()["instrumento"][0]
+    monkeypatch.setattr(service, "ACC", target)
+    from app.afp import ranking
+
+    fondo = service.values()["fondo"][0]
+    client = TestClient(app)
+    r = client.get("/api/afp/ranking", params={"fondo": fondo})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["mes"] == body["meses"][-1] and fondo in body["fondos"]
+    for p in body["afps"]:
+        inv = [it["inversion"] for it in p["items"]]
+        assert inv == sorted(inv, reverse=True) and abs(sum(inv) - p["total_acc"]) < 1e-6 * max(1, p["total_acc"])
+        assert p["total_fondo"] >= p["total_acc"] - 1e-6
+    assert abs(body["total"]["total_acc"] - sum(p["total_acc"] for p in body["afps"])) < 1e-3
+
+    # coincide con una suma directa sobre el parquet
+    import pyarrow.compute as pc
+    import pyarrow.dataset as ds
+    _, output = service.paths()
+    t = ds.dataset(str(output)).to_table(filter=(ds.field("tipo_de_instrumento") == target)
+                                         & (ds.field("tipo_de_fondo") == fondo))
+    t = t.filter(pc.equal(pc.strftime(t["fecha"], format="%Y-%m"), body["mes"]))
+    assert abs(pc.sum(t["inversion"]).as_py() - body["total"]["total_acc"]) < 1e-3
+
+    assert client.get("/api/afp/ranking", params={"fondo": "Z"}).status_code == 400
+    assert ranking.ranking(fondo, body["meses"][0])["mes"] == body["meses"][0]
+
+
+def test_active_share_formula():
+    from app.afp import ranking
+
+    act = ranking.active_shares({"x": {"a": 50, "b": 50}, "y": {"a": 100}, "z": {"b": 100}})
+    # y: benchmark industria sin y = x + z → a 25 %, b 75 %; ½(|1−.25| + |0−.75|) = 0.75
+    assert abs(act["y"]["ind"] - 0.75) < 1e-12 and abs(act["z"]["ind"] - 0.75) < 1e-12
+    assert abs(act["x"]["ind"]) < 1e-12  # x = 50/50 = industria sin x
+    # promedio simple de los pesos: a = (.5 + 1 + 0)/3 = .5 → y: ½(.5 + .5) = .5
+    assert abs(act["y"]["prom"] - 0.5) < 1e-12 and abs(act["total"]["prom"]) < 1e-12
+    assert act["total"]["ind"] is None
+
+
+def test_active_share_series_matches_monthly(source_tree, monkeypatch):
+    monkeypatch.setattr(get_settings(), "afp_root", source_tree)
+    pipelines.afp_consolidate(FakeCtx())
+    monkeypatch.setattr(service, "ACC", service.values()["instrumento"][0])
+    from app.afp import ranking
+
+    fondo = service.values()["fondo"][0]
+    s = TestClient(app).get("/api/afp/ranking/activo", params={"fondo": fondo}).json()
+    for i, mes in enumerate(s["meses"]):
+        r = ranking.ranking(fondo, mes)
+        for p in r["afps"]:
+            got = s["afps"][p["afp"]]["prom"][i]
+            assert (got is None and p["activo_prom"] is None) or abs(got - p["activo_prom"]) < 1e-3
+
+
+def test_active_share_files_and_csv(source_tree, monkeypatch):
+    monkeypatch.setattr(get_settings(), "afp_root", source_tree)
+    pipelines.afp_consolidate(FakeCtx())
+    monkeypatch.setattr(service, "ACC", service.values()["instrumento"][0])
+    from app.afp import ranking
+
+    _, output = service.paths()
+    output.touch()  # el parquet grande queda más nuevo → la consolidación rearma la copia ACC y la inversión activa
+    ctx = FakeCtx()
+    pipelines.afp_consolidate(ctx)
+    assert any(line.startswith("inversión activa:") for line in ctx.lines)
+    assert ranking.activo_up_to_date(output)
+
+    fondo = service.values()["fondo"][0]
+    client = TestClient(app)
+    r = client.get("/api/afp/ranking/activo/export", params={"tabla": "resumen", "fondo": fondo})
+    assert r.status_code == 200 and r.content.startswith(b"\xef\xbb\xbf")
+    rows = list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig")), delimiter=";"))
+    assert rows and {x["fondo"] for x in rows} == {fondo}
+    # mismos valores que la pantalla
+    for x in rows[:20]:
+        if x["afp"] == "total":
+            continue
+        p = next(p for p in ranking.ranking(fondo, x["mes"])["afps"] if p["afp"] == x["afp"])
+        assert abs(float(x["activo_prom"]) - p["activo_prom"]) < 1e-6
+        assert x["activo_ind"] == "" or abs(float(x["activo_ind"]) - p["activo_ind"]) < 1e-6
+
+    # la tabla por acción reconstruye la inversión activa: ½ Σ |peso activo|
+    r = client.get("/api/afp/ranking/activo/export", params={"tabla": "acciones", "fondo": fondo})
+    acc = list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig")), delimiter=";"))
+    x = next(x for x in rows if x["afp"] != "total")
+    sel = [a for a in acc if a["mes"] == x["mes"] and a["afp"] == x["afp"]]
+    assert abs(0.5 * sum(abs(float(a["activo_prom"])) for a in sel) - float(x["activo_prom"])) < 1e-6
+    assert abs(sum(float(a["peso"]) for a in sel) - 100) < 1e-6
+
+    assert client.get("/api/afp/ranking/activo/export", params={"tabla": "otra"}).status_code == 400
+    assert client.get("/api/afp/ranking/activo/export", params={"fondo": "Z"}).status_code == 400

@@ -51,5 +51,11 @@ archivo; no se sigue modificando).
   (configurable con `AFP_ROOT`).
 - Pestaña ConsolidaAfp: cartera agregada de spensiones.cl (`app/afp/agregada.py`, job `afp_agregada`, migración
   `b2e5d8f1a4c7`). Copia solo ACC del parquet de carteras para consultas rápidas.
+- Pestaña Consultar agregada: `app/afp/agregada_query.py` (catálogo de cuadros, etiquetas de glosas, series por mes),
+  endpoints `/api/afp/agregada/cuadros` y `/serie`.
+- Pestaña Ranking acciones: `app/afp/ranking.py` (ranking e inversión activa), endpoints `/api/afp/ranking?fondo=&mes=`
+  y `/api/afp/ranking/activo?fondo=`; dibujo y exportación en `web/src/lib/afpRanking.ts`.
+  Inversión activa guardada (`build_activo_files`, llamada al final de la consolidación) y CSV en
+  `/api/afp/ranking/activo/export?tabla=resumen|acciones&fondo=`.
 - Para volver a `fundamental`: `git switch fundamental`; los valores `afp_consolidate` y `afp_agregada` del enum de
   jobs quedan (no molestan).

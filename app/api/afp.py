@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.afp import service
+from app.afp import agregada_query, ranking, service
 from app.api.schemas import JobOut
 from app.db import get_db
 from app.jobs.runner import submit_job
@@ -45,7 +45,7 @@ def _or_404(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
-    except service.FilterError as exc:
+    except (service.FilterError, agregada_query.QueryError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
@@ -148,3 +148,47 @@ def afp_agregada_run(body: AgregadaIn, db: Session = Depends(get_db)):
     if running:
         raise HTTPException(409, f"ya hay una ejecución en curso (job {running.id})")
     return {"job_id": submit_job(JobType.afp_agregada, body.model_dump())}
+
+
+# ------------------------------------------------- Consultar la cartera agregada
+@router.get("/agregada/cuadros")
+def afp_agregada_cuadros() -> list[dict[str, Any]]:
+    return _or_404(agregada_query.catalog)
+
+
+class SerieIn(BaseModel):
+    tema: int
+    seccion: str = ""
+    medida: str | None = None
+    columnas: list[str] = []
+    desde: str | None = None  # AAAA-MM
+    hasta: str | None = None
+    texto: str | None = None
+
+
+@router.post("/agregada/serie")
+def afp_agregada_serie(body: SerieIn) -> dict[str, Any]:
+    return _or_404(agregada_query.serie, body.tema, body.seccion, body.medida, body.columnas, body.desde, body.hasta,
+                   body.texto)
+
+
+# ------------------------------------------------- Ranking de acciones por AFP
+@router.get("/ranking")
+def afp_ranking(fondo: str = "A", mes: str | None = None) -> dict[str, Any]:
+    return _or_404(ranking.ranking, fondo, mes or None)
+
+
+@router.get("/ranking/activo")
+def afp_ranking_activo(fondo: str = "A") -> dict[str, Any]:
+    return _or_404(ranking.active_share_series, fondo)
+
+
+@router.get("/ranking/activo/export")
+def afp_ranking_activo_export(tabla: str = "resumen", fondo: str | None = None, sep: str = ";"):
+    """CSV de la inversión activa guardada: tabla=resumen (por AFP y mes) o acciones (peso activo por acción)."""
+    if sep not in (";", ",", "\t", "|"):
+        raise HTTPException(400, "separador no válido")
+    gen = _or_404(ranking.activo_csv, tabla, fondo or None, sep)
+    name = f"afp_inversion_activa_{tabla}{'_' + fondo if fondo else ''}.csv"
+    return StreamingResponse(gen, media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})

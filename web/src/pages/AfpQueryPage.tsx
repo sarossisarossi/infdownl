@@ -1,16 +1,11 @@
 import { useEffect, useState } from 'react'
 import { afpExportUrl, api, type AfpFilters, type AfpPivot, type AfpPivotRows, type AfpPivotValue, type AfpQueryResult, type AfpValues } from '../lib/api'
 import { fmtNum } from '../lib/priceFormat'
+import { AFP_NAMES } from '../lib/afpRanking'
 
 const EMPTY: AfpFilters = { afp: [], fondo: [], instrumento: [], fecha: '', texto: '' }
 const DEFAULT_INSTR = 'ACC'
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
-// Códigos de AFP según el manual de la base (docchist.pdf, nota (a)).
-const AFP_NAMES: Record<string, string> = {
-  apo: 'Aporta', arm: 'Armoniza', bsa: 'Bansander', cap: 'Capital', cup: 'Cuprum', fom: 'Fomenta', fut: 'Futuro',
-  hab: 'Habitat', mag: 'Magister', mod: 'Modelo', pli: 'PlanVital', prt: 'Protección', prv: 'Provida', qua: 'Qualitas',
-  sta: 'Santa María', sum: 'Summa', uni: 'Unión', uno: 'Uno', val: 'Valora',
-}
 const right = { textAlign: 'right' as const }
 const fmtInt = (n: number) => n.toLocaleString('es-CL')
 const fmtMM = (n: number | null | undefined) =>
@@ -165,7 +160,7 @@ export function AfpQueryPage() {
   const tooBig = res !== null && res.rows > res.excel_limit
 
   return (
-    <div>
+    <div className="afp">
       <h2>AFP · Consultar</h2>
       <p className="muted">
         Carteras de los fondos de pensiones (consolidado_afp.parquet). Los filtros se combinan con Y; dentro de un mismo

@@ -8,8 +8,11 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
 - Hecho: fila de pestañas AFP con **CarterasAFP** (antes Consolidar) y **Consultar** (ver `USER_README.md` › AFP).
 - Hecho: pestaña **ConsolidaAfp** (cartera agregada de spensiones.cl, 2008/09 en adelante) y copia solo ACC
   (`consolidado_afp_acc.parquet`) que usa Consultar cuando el tipo es ACC.
-- Pendiente: bajar el histórico completo de la cartera agregada (probado con 2026/09 y 2026/10).
-- Pendiente: consultar la cartera agregada (por ahora solo se descarga y consolida).
+- Hecho: histórico completo de la cartera agregada (218 meses, 2008-09 a 2026-10, 4,1 millones de valores).
+- Hecho: pestaña **Consultar agregada** (2026-12-09).
+- Hecho: pestaña **Ranking acciones** (ranking de ACC por AFP para un fondo y mes, con total; 2026-12-09).
+- Hecho: inversión activa guardada en `consolidado_afp_inversion_activa.parquet` y `consolidado_afp_peso_activo.parquet`
+  (se rearman al consolidar CarterasAFP), con descarga CSV (2026-12-09).
 - Pendiente: pestaña **Performance** (por definir con el usuario).
 - Pendiente: consolidar `cartera_mensual_2026.csv`, que cambió desde la última consolidación (2026-11-05).
 

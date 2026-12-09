@@ -339,7 +339,7 @@ _afp_lock = threading.Lock()
 def afp_consolidate(ctx: JobContext, rebuild: bool = False, allow_overlap: bool = False) -> None:
     """Pestaña AFP → Consolidar: procesa los archivos nuevos o modificados de chistAFP* y rearma
     consolidado_afp.parquet (mismo código que `python -m app.afp.cli`). Uno a la vez."""
-    from app.afp import service
+    from app.afp import ranking, service
     from app.afp.consolidate import SourceFileError
     from app.afp.update import UpdateError, update
 
@@ -387,6 +387,10 @@ def afp_consolidate(ctx: JobContext, rebuild: bool = False, allow_overlap: bool 
         ctx.log(f"total de filas en el parquet: {total_rows:,}")
         if not service.acc_up_to_date(output):
             ctx.log(f"copia solo acciones (ACC): {service.build_acc_subset(output):,} filas → {service.acc_path(output).name}")
+        if not ranking.activo_up_to_date(output):
+            res, pes = ranking.build_activo_files(output)
+            names = " y ".join(x.name for x in ranking.activo_paths(output))
+            ctx.log(f"inversión activa: {res:,} filas (AFP) y {pes:,} filas (acciones) → {names}")
     finally:
         _afp_lock.release()
 
