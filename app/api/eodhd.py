@@ -4,7 +4,7 @@ from enum import Enum
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, literal, or_
+from sqlalchemy import func, literal, or_, tuple_
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -490,3 +490,94 @@ def list_splits(exchange: str, q: str | None = None, limit: int = Query(200, ge=
     total = query.count()
     rows = query.order_by(EodhdSplit.date.desc(), EodhdSplit.code).limit(limit).offset(offset).all()
     return {"total": total, "rows": [SplitOut.model_validate(r, from_attributes=True) for r in rows]}
+
+
+# ── Monedas e índices (pestaña EODHD › Monedas e índices) ──
+
+
+class MercadoDownloadIn(BaseModel):
+    keys: list[str]  # BOLSA:CÓDIGO o CALC:CÓDIGO
+
+
+def _mercado_keys(keys: list[str] | str | None) -> list[str]:
+    """Normaliza claves BOLSA:CÓDIGO (solo FOREX/INDX) o CALC:CÓDIGO; 400 si alguna no vale."""
+    from app.ingest import eodhd_mercado as mk
+
+    if isinstance(keys, str):
+        keys = keys.split(",")
+    out: list[str] = []
+    try:
+        for k in keys or []:
+            if not k.strip():
+                continue
+            ex, code = mk.split_key(k.strip())
+            kk = f"{ex}:{code}"
+            if ex == "CALC" and kk not in mk.CALC:
+                raise ValueError(f"serie calculada desconocida: {k}")
+            if ex != "CALC" and ex not in mk.ALLOWED_EXCHANGES:
+                raise ValueError(f"solo se aceptan FOREX o INDX: {k}")
+            if kk not in out:
+                out.append(kk)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return out
+
+
+@router.get("/eodhd/mercado")
+def mercado_table(extra: str | None = None, db: Session = Depends(get_db)):
+    """Series fijas + `extra` (BOLSA:CÓDIGO separados por coma) con último valor y variaciones."""
+    from app.ingest import eodhd_mercado as mk
+
+    try:
+        ex = mk.parse_extra(extra)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"rows": mk.table(db, ex), "lists": {c: db.get(EodhdExchange, c) is not None
+                                                 and db.query(EodhdSymbol).filter(EodhdSymbol.exchange_code == c).first() is not None
+                                                 for c in mk.ALLOWED_EXCHANGES}}
+
+
+# no "/download": esa ruta la toma antes /eodhd/{kind}/download
+@router.post("/eodhd/mercado/descargar", status_code=202)
+def mercado_download(body: MercadoDownloadIn, db: Session = Depends(get_db)):
+    from app.ingest import eodhd_mercado as mk
+
+    keys = _mercado_keys(body.keys)
+    pairs = mk.downloadable(keys)
+    if not pairs:
+        raise HTTPException(status_code=400, detail="elija al menos una serie")
+    known = {(e, c) for e, c in db.query(EodhdSymbol.exchange_code, EodhdSymbol.code)
+             .filter(tuple_(EodhdSymbol.exchange_code, EodhdSymbol.code).in_(pairs))}
+    unknown = [f"{e}:{c}" for e, c in pairs if (e, c) not in known]
+    if unknown:
+        raise HTTPException(status_code=400, detail="no están en las listas de EODHD (actualice FOREX/INDX en "
+                                                    f"EODHD › Listas o revise el código): {', '.join(unknown)}")
+    running = db.query(Job).filter(Job.type == JobType.eodhd_eod,
+                                   Job.status.in_([JobStatus.pending, JobStatus.running])).first()
+    if running:
+        raise HTTPException(status_code=409, detail=f"ya hay una descarga de precios en curso (job {running.id})")
+    return {"job_id": str(submit_job(JobType.eodhd_eod, {"items": [list(p) for p in pairs]})), "n_tickers": len(pairs)}
+
+
+@router.get("/eodhd/mercado/serie")
+def mercado_serie(keys: str, desde: date | None = None, db: Session = Depends(get_db)):
+    """Cierre de fin de mes de cada serie (para el gráfico)."""
+    from app.ingest import eodhd_mercado as mk
+
+    return mk.monthly(db, _mercado_keys(keys), desde)
+
+
+@router.get("/eodhd/mercado/export")
+def mercado_export(keys: str, desde: date | None = None, freq: str = Query("diaria", pattern="^(diaria|mensual)$"),
+                   sep: str = Query(";", pattern="^[;,]$"), db: Session = Depends(get_db)):
+    from fastapi.responses import Response
+
+    from app.ingest import eodhd_mercado as mk
+
+    ks = _mercado_keys(keys)
+    if not ks:
+        raise HTTPException(status_code=400, detail="elija al menos una serie")
+    body = mk.csv_export(db, ks, desde, "mensual" if freq == "mensual" else "diaria", sep)
+    name = f"monedas_indices_{freq}.csv"
+    return Response("\ufeff" + body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})

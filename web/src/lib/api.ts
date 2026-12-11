@@ -7,7 +7,7 @@ export type JobType =
   | 'backfill_filesbb'
   | 'load_dividendos'
   | 'safp_download'
-  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk' | 'eodhd_fund' | 'afp_consolidate' | 'afp_agregada'
+  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk' | 'eodhd_fund' | 'afp_consolidate' | 'afp_agregada' | 'analisis_monto'
 export type JobStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 export interface Document {
@@ -800,6 +800,66 @@ export interface AfpRanking { fondo: string; mes: string; meses: string[]; fondo
 export interface AfpAgregadaRun { desde: string | null; hasta: string | null; download: boolean; redownload: boolean; consolidate: boolean; rebuild: boolean }
 
 /** CSV de la inversión activa guardada: 'resumen' (por AFP y mes) o 'acciones' (peso activo por acción). */
+// AFP › Rentabilidad: cartera de acciones a inicio de mes valorizada a fin de mes (mismos nominales)
+export interface AfpRentSub {
+  tipo: string; tipo_label: string; nemo: string; descrip: string | null; fec_lim: string | null
+  nominales: number | null; px_fin: number | null; valor: number | null; nota: string | null
+}
+export interface AfpRentRow {
+  nemo: string; emisor: string | null; n0: number; p0: number; n1: number; p1: number | null; div_ps: number
+  dividendos: number; derechos: number; v0: number; v1: number | null; retorno: number | null; peso: number | null
+  aporte: number | null; nota: string | null; sin_precio: boolean; subs: AfpRentSub[]
+}
+export interface AfpRentPanel {
+  afp: string; fecha_ini: string; fecha_fin: string; valor_ini: number; valor_fin: number; dividendos: number
+  eventos: number; retorno: number | null; cobertura: number | null; n_sin_precio: number; rows: AfpRentRow[]
+}
+export interface AfpRent { fondo: string; mes: string; meses: string[]; fondos: string[]; afps: AfpRentPanel[]; total: AfpRentPanel }
+export interface AfpRentSerie { fondo: string; meses: string[]; afps: Record<string, (number | null)[]> }
+
+export interface MercadoRow {
+  key: string; group: string; calc: boolean; name: string; in_list: boolean; delisted: boolean
+  ok_at: string | null; error: string | null; n_rows: number; first_date: string | null; last_date: string | null
+  last: number | null; var_1d: number | null; var_1m: number | null; var_ytd: number | null; var_12m: number | null
+}
+
+export function mercadoExportUrl(keys: string[], freq: 'diaria' | 'mensual', desde?: string, sep = ';'): string {
+  const q = new URLSearchParams({ keys: keys.join(','), freq, sep })
+  if (desde) q.set('desde', desde)
+  return `/api/eodhd/mercado/export?${q}`
+}
+
+export interface MontoExchange {
+  code: string; name: string | null; currency: string | null; n_codes: number; built: boolean; stale: boolean
+  built_at?: string; n_rows?: number; source?: string | null
+}
+export interface MontoSub { bolsa: string; n_codes: number; share: number; principal: boolean }
+export interface MontoResumen {
+  periodos: string[]; sectores: string[]; total: number[]; dias: number[]; diario: (number | null)[]
+  monto: Record<string, number[]>; share: Record<string, number[]>; n: Record<string, number[]>
+  share_prom: Record<string, number>; n_codes: number
+}
+export interface MontoTop {
+  periodo: string; sector: string | null; total: number; total_sector: number; n_codes: number
+  rows: { code: string; nombre: string | null; sector: string; bolsa: string; monto: number; dias: number; max_dia: number
+    share_sector: number | null; share_total: number | null; monto_total: number; n_atipicos: number }[]
+}
+type MontoQ = { bolsas?: string[]; freq?: 'anual' | 'mensual'; desde?: string; hasta?: string; limpio?: string }
+const montoQs = (q: MontoQ & Record<string, string | string[] | undefined>) => {
+  const u = new URLSearchParams()
+  Object.entries(q).forEach(([k, v]) => { if (v !== undefined && v !== '') u.set(k, Array.isArray(v) ? v.join(',') : v) })
+  return u.toString()
+}
+export function montoExportUrl(ex: string, q: MontoQ & { tabla: 'sector' | 'accion' }): string {
+  return `/api/analisis/monto/${encodeURIComponent(ex)}/export?${montoQs({ ...q, sep: ';' })}`
+}
+
+export function afpRentabilidadExportUrl(tabla: 'resumen' | 'detalle', fondo?: string, sep = ';'): string {
+  const q = new URLSearchParams({ tabla, sep })
+  if (fondo) q.set('fondo', fondo)
+  return `/api/afp/rentabilidad/export?${q}`
+}
+
 export function afpActivoExportUrl(tabla: 'resumen' | 'acciones', fondo?: string, sep = ';'): string {
   const q = new URLSearchParams({ tabla, sep })
   if (fondo) q.set('fondo', fondo)
@@ -855,6 +915,12 @@ export const api = {
   },
   afpRanking(fondo: string, mes?: string) {
     return request<AfpRanking>(`/afp/ranking?fondo=${encodeURIComponent(fondo)}${mes ? `&mes=${mes}` : ''}`, undefined, true)
+  },
+  afpRentabilidad(fondo: string, mes?: string) {
+    return request<AfpRent>(`/afp/rentabilidad?fondo=${encodeURIComponent(fondo)}${mes ? `&mes=${mes}` : ''}`, undefined, true)
+  },
+  afpRentabilidadSerie(fondo: string) {
+    return request<AfpRentSerie>(`/afp/rentabilidad/serie?fondo=${encodeURIComponent(fondo)}`)
   },
   afpActivo(fondo: string) {
     return request<AfpActivoSerie>(`/afp/ranking/activo?fondo=${encodeURIComponent(fondo)}`)
@@ -927,6 +993,39 @@ export const api = {
     const qs = new URLSearchParams()
     Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '' && v !== false) qs.set(k, String(v)) })
     return request<{ total: number; summary: { kind: EodhdBulkKind; n_days: number; first: string; last: string }[]; rows: EodhdBulkStatus[] }>(`/eodhd/bulk/status?${qs}`, undefined, quiet)
+  },
+  montoExchanges(quiet = false) {
+    return request<MontoExchange[]>('/analisis/monto/bolsas', undefined, quiet)
+  },
+  montoSub(ex: string) {
+    return request<MontoSub[]>(`/analisis/monto/${encodeURIComponent(ex)}/sub`)
+  },
+  montoResumen(ex: string, q: MontoQ) {
+    return request<MontoResumen>(`/analisis/monto/${encodeURIComponent(ex)}/resumen?${montoQs(q)}`)
+  },
+  montoTop(ex: string, periodo: string, sector: string | null, bolsas?: string[], limpio?: string) {
+    return request<MontoTop>(`/analisis/monto/${encodeURIComponent(ex)}/top?${montoQs({ periodo, sector: sector ?? undefined, bolsas, limpio })}`)
+  },
+  montoBuild(ex: string) {
+    return request<{ job_id: string }>('/analisis/monto/calcular', { method: 'POST', body: JSON.stringify({ exchange_code: ex }) })
+  },
+  montoCancel(jobId: string) {
+    return request<{ ok: boolean }>(`/analisis/monto/jobs/${jobId}/cancel`, { method: 'POST' })
+  },
+  montoCurrentJob() {
+    return request<{ job_id: string | null }>('/analisis/monto/current-job')
+  },
+  mercado(extra: string[], quiet = false) {
+    const q = extra.length ? `?extra=${encodeURIComponent(extra.join(','))}` : ''
+    return request<{ rows: MercadoRow[]; lists: Record<string, boolean> }>(`/eodhd/mercado${q}`, undefined, quiet)
+  },
+  mercadoDownload(keys: string[]) {
+    return request<{ job_id: string; n_tickers: number }>('/eodhd/mercado/descargar', { method: 'POST', body: JSON.stringify({ keys }) })
+  },
+  mercadoSerie(keys: string[], desde?: string) {
+    const q = new URLSearchParams({ keys: keys.join(',') })
+    if (desde) q.set('desde', desde)
+    return request<{ meses: string[]; series: Record<string, (number | null)[]> }>(`/eodhd/mercado/serie?${q}`)
   },
   eodhdQuota(quiet = false) {
     return request<EodhdQuota>('/eodhd/quota', undefined, quiet)

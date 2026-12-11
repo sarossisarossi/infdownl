@@ -13,7 +13,23 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
 - Hecho: pestaña **Ranking acciones** (ranking de ACC por AFP para un fondo y mes, con total; 2026-12-09).
 - Hecho: inversión activa guardada en `consolidado_afp_inversion_activa.parquet` y `consolidado_afp_peso_activo.parquet`
   (se rearman al consolidar CarterasAFP), con descarga CSV (2026-12-09).
-- Pendiente: pestaña **Performance** (por definir con el usuario).
+- Hecho: pestaña **Rentabilidad** (cartera ACC a inicio de mes valorizada a fin de mes con dividendos y acciones
+  corporativas; guardada en `consolidado_afp_rentabilidad*.parquet`; 2026-12-09).
+- Pendiente (Rentabilidad): derechos de suscripción en US$ o UF sin valorar (231 casos). Ya hay USD/CLP en EODHD (FOREX:USDCLP desde 1990);
+  la UF de EODHD (CLFCLP) parte en 2025, para lo anterior falta otra fuente;
+  cambios de nombre antiguos sin alias (CHILGENER, SOQUIMICHA, ANDINA… casi todos antes de 2001) quedan sin precio
+  final; 38 ratios de dividendos en acciones/divisiones guardados al revés en `corporate_actions_review` (la pantalla
+  usa el de las carteras y lo avisa; corregirlos en la base requiere decisión del usuario).
+- Hecho: pestaña **EODHD › Monedas e índices** (tipos de cambio, DXY, IPSA/IGPA; 2026-12-09).
+- [a revisar] Estadísticas de Postgres: `eodhd.eod_price` (157 M filas), `symbol` y `eod_download` nunca tenían
+  ANALYZE (el planificador creía 1 fila por ticker y las consultas con cruce tardaban minutos). Se corrió ANALYZE a
+  mano el 2026-12-09; revisar por qué autovacuum/autoanalyze no las procesa.
+- Hecho: **Análisis › Monto transado por sector** (SN y US; 2026-12-10).
+- [a revisar] Monto transado US: cobertura histórica (17.494 de ~51 mil acciones con precios; faltan muchas
+  deslistadas) y casos de volumen inflado no detectados (BBD 2002-04). OTC/PINK quedan excluidos por basura.
+- [a revisar] Jobs huérfanos: si uvicorn se recarga (--reload) con un job corriendo, el job queda "running" para
+  siempre; no hay limpieza al arrancar.
+- Pendiente: pestaña **Performance** (por definir con el usuario; quizás ya cubierta por Rentabilidad).
 - Pendiente: consolidar `cartera_mensual_2026.csv`, que cambió desde la última consolidación (2026-11-05).
 
 ## Fundamentales EODHD: ficha completa e historial de snapshots (acordado 2026-12-09, después de AFP)

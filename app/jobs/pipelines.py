@@ -221,10 +221,21 @@ def _eodhd_download(ctx: JobContext, kind: str, exchange_code: str, codes: list[
 
 
 @register(JobType.eodhd_eod)
-def eodhd_eod(ctx: JobContext, exchange_code: str, codes: list[str] | None = None, scope: str | None = None,
-              skip_downloaded: bool = False) -> None:
+def eodhd_eod(ctx: JobContext, exchange_code: str | None = None, codes: list[str] | None = None,
+              scope: str | None = None, skip_downloaded: bool = False,
+              items: list[list[str]] | None = None) -> None:
     """Precios diarios EODHD (historia completa) de `codes`, o de todos los tickers `scope`
-    (active | delisted | all) de la bolsa. Uno a la vez: una segunda descarga no hace nada."""
+    (active | delisted | all) de la bolsa. Con `items` ([[bolsa, código], …], pestaña Monedas e índices)
+    baja tickers de varias bolsas, una bolsa tras otra. Uno a la vez: una segunda descarga no hace nada."""
+    if items:
+        by_ex: dict[str, list[str]] = {}
+        for ex, code in items:
+            by_ex.setdefault(ex, []).append(code)
+        for ex, cs in by_ex.items():
+            if ctx.is_cancelled():
+                return
+            _eodhd_download(ctx, "eod", ex, cs, None, False)
+        return
     _eodhd_download(ctx, "eod", exchange_code, codes, scope, skip_downloaded)
 
 
@@ -339,7 +350,7 @@ _afp_lock = threading.Lock()
 def afp_consolidate(ctx: JobContext, rebuild: bool = False, allow_overlap: bool = False) -> None:
     """Pestaña AFP → Consolidar: procesa los archivos nuevos o modificados de chistAFP* y rearma
     consolidado_afp.parquet (mismo código que `python -m app.afp.cli`). Uno a la vez."""
-    from app.afp import ranking, service
+    from app.afp import ranking, rentabilidad, service
     from app.afp.consolidate import SourceFileError
     from app.afp.update import UpdateError, update
 
@@ -391,6 +402,14 @@ def afp_consolidate(ctx: JobContext, rebuild: bool = False, allow_overlap: bool 
             res, pes = ranking.build_activo_files(output)
             names = " y ".join(x.name for x in ranking.activo_paths(output))
             ctx.log(f"inversión activa: {res:,} filas (AFP) y {pes:,} filas (acciones) → {names}")
+        db = SessionLocal()
+        try:
+            if not rentabilidad.up_to_date(output, rentabilidad.events_version(db)):
+                res, det = rentabilidad.build(db)
+                ctx.log(f"rentabilidad: {res:,} filas (AFP × mes) y {det:,} filas (acciones y eventos) → "
+                        + " y ".join(p.name for p in rentabilidad.paths(output)))
+        finally:
+            db.close()
     finally:
         _afp_lock.release()
 
@@ -445,3 +464,22 @@ def afp_agregada(ctx: JobContext, desde: str | None = None, hasta: str | None = 
                                f"próxima ejecución)")
     finally:
         _afp_agg_lock.release()
+
+
+_analisis_monto_lock = threading.Lock()
+
+
+@register(JobType.analisis_monto)
+def analisis_monto(ctx: JobContext, exchange_code: str) -> None:
+    """Análisis › Monto transado: monto transado por acción y mes de una bolsa (en la base, por lotes) y lo guarda
+    en analysis_dir/monto_transado_{bolsa}.parquet. Uno a la vez; se puede cancelar entre lotes (el archivo
+    anterior queda intacto)."""
+    from app.analisis import monto_transado as mt
+
+    if not _analisis_monto_lock.acquire(blocking=False):
+        ctx.log("ya hay un cálculo de monto transado en curso; esta ejecución no hace nada")
+        return
+    try:
+        mt.build(SessionLocal, exchange_code, log=ctx.log, progress=ctx.set_progress, cancelled=ctx.is_cancelled)
+    finally:
+        _analisis_monto_lock.release()

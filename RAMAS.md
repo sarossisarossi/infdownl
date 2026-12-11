@@ -57,5 +57,17 @@ archivo; no se sigue modificando).
   y `/api/afp/ranking/activo?fondo=`; dibujo y exportación en `web/src/lib/afpRanking.ts`.
   Inversión activa guardada (`build_activo_files`, llamada al final de la consolidación) y CSV en
   `/api/afp/ranking/activo/export?tabla=resumen|acciones&fondo=`.
+- Pestaña Rentabilidad: `app/afp/rentabilidad.py` (cálculo puro `stock_month`/`compute`, archivos guardados con
+  huella del parquet y de los eventos de la base, se rearman al consolidar o al consultar si cambiaron), endpoints
+  `/api/afp/rentabilidad?fondo=&mes=`, `/api/afp/rentabilidad/serie?fondo=`, `/api/afp/rentabilidad/export`.
+  Gráfico de líneas compartido en `web/src/components/AfpLinesChart.tsx`.
+- Pestaña EODHD › Monedas e índices: `app/ingest/eodhd_mercado.py` (series fijas, calculadas BRLCLP/MXNCLP),
+  endpoints `/api/eodhd/mercado`, `/mercado/descargar`, `/mercado/serie`, `/mercado/export`. El job `eodhd_eod`
+  acepta `items` ([[bolsa, código], …]) para bajar de varias bolsas. `INDX` registrada como bolsa virtual
+  (`VIRTUAL_EXCHANGES` en `app/ingest/eodhd.py`). Tests en `app/tests/test_eodhd_mercado.py`.
+- Sección Análisis › Monto transado por sector: `app/analisis/monto_transado.py` (SQL por acción con LATERAL,
+  deshace el ajuste de splits del volumen, días atípicos aparte), API `app/api/analisis.py` (`/api/analisis/monto/…`),
+  job `analisis_monto` (migración `c3f6a9d2e5b8`), salida `data/analisis/monto_transado_{BOLSA}.parquet`
+  (setting `analysis_dir`). Tests en `app/tests/test_analisis_monto.py`.
 - Para volver a `fundamental`: `git switch fundamental`; los valores `afp_consolidate` y `afp_agregada` del enum de
   jobs quedan (no molestan).

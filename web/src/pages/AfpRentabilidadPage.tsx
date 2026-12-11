@@ -1,0 +1,278 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { AfpLinesChart } from '../components/AfpLinesChart'
+import { afpRentabilidadExportUrl, api, type AfpRent, type AfpRentPanel, type AfpRentRow, type AfpRentSerie } from '../lib/api'
+import { afpName, fmtMM, mesLargo } from '../lib/afpRanking'
+
+type Orden = 'peso' | 'mejor' | 'peor' | 'aporte_mas' | 'aporte_menos'
+const ORDEN_LABEL: Record<Orden, string> = {
+  peso: 'peso a inicio de mes', mejor: 'mejor retorno', peor: 'peor retorno',
+  aporte_mas: 'mayor aporte (peso × retorno)', aporte_menos: 'menor aporte (peso × retorno)',
+}
+
+const num = (v: number | null | undefined, d = 2) =>
+  v === null || v === undefined ? '' : v.toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d })
+const pct = (v: number | null | undefined, d = 2) =>
+  v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${(v * 100).toLocaleString('es-CL', { minimumFractionDigits: d, maximumFractionDigits: d })}%`
+const nominales = (v: number | null | undefined) =>
+  v === null || v === undefined ? '' : Math.round(v).toLocaleString('es-CL')
+// dividendos por acción: hasta 4 decimales (hay montos chicos)
+const divps = (v: number) => (v ? v.toLocaleString('es-CL', { maximumFractionDigits: 4 }) : '')
+const tone = (v: number | null | undefined) => (v === null || v === undefined || Math.abs(v) < 5e-5 ? undefined : v > 0 ? '#008a17' : '#c0392b')
+
+function sortRows(rows: AfpRentRow[], orden: Orden): AfpRentRow[] {
+  const key = (r: AfpRentRow): number => {
+    switch (orden) {
+      case 'peso': return -(r.peso ?? 0)
+      case 'mejor': return r.retorno === null ? Infinity : -r.retorno
+      case 'peor': return r.retorno === null ? Infinity : r.retorno
+      case 'aporte_mas': return r.aporte === null ? Infinity : -r.aporte
+      case 'aporte_menos': return r.aporte === null ? Infinity : r.aporte
+    }
+  }
+  return [...rows].sort((a, b) => key(a) - key(b))
+}
+
+const GRID = '1.7em 6.6em 3.9em 7.6em 5.4em 5.4em 4.4em 5em'
+
+function Panel({ p, orden, n, hover, setHover }: {
+  p: AfpRentPanel; orden: Orden; n: number | null; hover: string | null; setHover: (v: string | null) => void
+}) {
+  const all = sortRows(p.rows, orden)
+  const rows = n === null ? all : all.slice(0, n)
+  const isTotal = p.afp === 'total'
+  const sinPrecio = p.rows.filter((r) => r.sin_precio)
+  return (
+    <div style={{
+      flex: '0 0 auto', border: '1px solid var(--border, #ccc)', borderRadius: 6, padding: '0.5rem',
+      background: isTotal ? 'rgba(127,127,127,0.08)' : undefined,
+    }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+        <span style={{ fontWeight: 600 }}>{afpName(p.afp)}</span>
+        <span style={{ fontSize: '1.15rem', fontWeight: 600, color: tone(p.retorno) }}>{pct(p.retorno)}</span>
+      </div>
+      <div className="muted" style={{ fontSize: '0.75rem' }}>
+        Cartera ACC al {p.fecha_ini}: {fmtMM(p.valor_ini)} MM$ · {p.rows.length} acciones
+      </div>
+      <div className="muted" style={{ fontSize: '0.75rem' }}>
+        Dividendos {fmtMM(p.dividendos)} MM$ · otros eventos {fmtMM(p.eventos)} MM$
+      </div>
+      <div style={{ fontSize: '0.75rem', minHeight: '1.1em', marginBottom: '0.3rem', color: sinPrecio.length ? '#b35c00' : undefined }}
+        title={sinPrecio.map((r) => r.nemo).join(', ')}>
+        {sinPrecio.length > 0 &&
+          `⚠ ${sinPrecio.length} sin precio final (${pct(1 - (p.cobertura ?? 1), 1).replace('+', '')} de la cartera), fuera del cálculo`}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 4, fontSize: '0.7rem', borderBottom: '1px solid #bbb' }}
+        className="muted">
+        <span style={{ textAlign: 'right' }}>#</span><span>Acción</span>
+        <span style={{ textAlign: 'right' }}>Peso</span><span style={{ textAlign: 'right' }}>Nominales ini</span>
+        <span style={{ textAlign: 'right' }}>Px ini</span><span style={{ textAlign: 'right' }}>Px fin</span>
+        <span style={{ textAlign: 'right' }}>Div $/acc</span><span style={{ textAlign: 'right' }}>Retorno</span>
+      </div>
+      {rows.map((r) => {
+        const dim = hover && hover !== r.nemo ? 0.35 : 1
+        const title = [
+          `${r.nemo} · ${r.emisor ?? ''}`,
+          `Valor inicial ${fmtMM(r.v0)} MM$ → final ${r.v1 === null ? '—' : fmtMM(r.v1)} MM$`,
+          r.dividendos ? `Dividendos ${fmtMM(r.dividendos)} MM$` : '',
+          r.derechos ? `Derechos de suscripción ${fmtMM(r.derechos)} MM$` : '',
+          r.n1 !== r.n0 ? `Nominales al cierre (después de eventos): ${nominales(r.n1)}` : '',
+          `Aporte a la rentabilidad: ${pct(r.aporte, 3)}`,
+          r.nota ?? '',
+        ].filter(Boolean).join('\n')
+        return (
+          <Fragment key={r.nemo}>
+            <div title={title} onMouseEnter={() => setHover(r.nemo)} onMouseLeave={() => setHover(null)}
+              style={{
+                display: 'grid', gridTemplateColumns: GRID, gap: 4, fontSize: '0.75rem', lineHeight: '1.25rem',
+                opacity: dim, fontWeight: hover === r.nemo ? 600 : undefined, fontVariantNumeric: 'tabular-nums',
+              }}>
+              <span className="muted" style={{ textAlign: 'right' }}>{all.indexOf(r) + 1}</span>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {r.nemo}{(r.nota || r.sin_precio) && <span style={{ color: '#b35c00' }}> ⚠</span>}
+              </span>
+              <span style={{ textAlign: 'right' }}>{num((r.peso ?? 0) * 100, 1)}%</span>
+              <span style={{ textAlign: 'right' }}>{nominales(r.n0)}</span>
+              <span style={{ textAlign: 'right' }}>{num(r.p0)}</span>
+              <span style={{ textAlign: 'right' }}>{num(r.p1)}</span>
+              <span style={{ textAlign: 'right' }}>{divps(r.div_ps)}</span>
+              <span style={{ textAlign: 'right', color: tone(r.retorno) }}>{pct(r.retorno, 1)}</span>
+            </div>
+            {r.subs.map((s, i) => (
+              <div key={i} title={[s.tipo_label, s.descrip, s.fec_lim ? `fecha límite ${s.fec_lim}` : '', s.nota]
+                .filter(Boolean).join('\n')}
+                style={{
+                  display: 'grid', gridTemplateColumns: GRID, gap: 4, fontSize: '0.7rem', lineHeight: '1.15rem',
+                  opacity: dim, fontVariantNumeric: 'tabular-nums',
+                }} className="muted">
+                <span />
+                <span style={{ gridColumn: 'span 2', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  └ {s.nota && /revés|ojo|no valorado|no calculado|sin cálculo/.test(s.nota) && <span style={{ color: '#b35c00' }}>⚠ </span>}
+                  {s.nemo !== r.nemo ? `${s.nemo} · ` : ''}{s.tipo_label}
+                </span>
+                <span style={{ textAlign: 'right' }}>{nominales(s.nominales)}</span>
+                <span />
+                <span style={{ textAlign: 'right' }}>{num(s.px_fin)}</span>
+                <span />
+                <span style={{ textAlign: 'right' }}>{s.valor !== null && r.v0 ? pct(s.valor / r.v0, 1) : ''}</span>
+              </div>
+            ))}
+          </Fragment>
+        )
+      })}
+    </div>
+  )
+}
+
+/** AFP → Rentabilidad: cartera de acciones a inicio de mes, valorizada a fin de mes con dividendos y eventos. */
+export function AfpRentabilidadPage() {
+  const [fondo, setFondo] = useState('A')
+  const [mes, setMes] = useState<string | undefined>(undefined)
+  const [data, setData] = useState<AfpRent | null>(null)
+  const [serie, setSerie] = useState<AfpRentSerie | null>(null)
+  const [orden, setOrden] = useState<Orden>('peso')
+  const [n, setN] = useState(20)
+  const [todas, setTodas] = useState(false)
+  const [hover, setHover] = useState<string | null>(null)
+  const [vista, setVista] = useState<'acumulada' | 'mensual'>('acumulada')
+  const [desde, setDesde] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const cache = useRef(new Map<string, AfpRent>())
+
+  const load = (f: string, m?: string) => {
+    const hit = cache.current.get(`${f}|${m ?? ''}`)
+    if (hit) return Promise.resolve(hit)
+    return api.afpRentabilidad(f, m).then((r) => {
+      cache.current.set(`${f}|${r.mes}`, r)
+      if (!m) cache.current.set(`${f}|`, r)
+      return r
+    })
+  }
+
+  useEffect(() => {
+    setError(null)
+    setLoading(true)
+    load(fondo, mes).then((r) => {
+      setData(r)
+      const i = r.meses.indexOf(r.mes)
+      if (i > 0) load(fondo, r.meses[i - 1]).catch(() => {})
+    }).catch((e) => setError((e as Error).message)).finally(() => setLoading(false))
+  }, [fondo, mes])
+
+  useEffect(() => {
+    setSerie(null)
+    api.afpRentabilidadSerie(fondo).then((s) => {
+      setSerie(s)
+      setDesde((d) => (d && s.meses.includes(d) ? d : s.meses[Math.max(0, s.meses.length - 36)]))
+    }).catch((e) => setError((e as Error).message))
+  }, [fondo])
+
+  const meses = useMemo(() => data?.meses ?? [], [data])
+  const idx = data ? meses.indexOf(data.mes) : -1
+
+  // serie del gráfico: mensual, o acumulada desde `desde` (las AFP que entran después parten en 0 al entrar)
+  const chart = useMemo(() => {
+    if (!serie) return null
+    const lo = Math.max(0, serie.meses.indexOf(desde))
+    const ms = serie.meses.slice(lo)
+    const series: Record<string, (number | null)[]> = {}
+    for (const [a, vals] of Object.entries(serie.afps)) {
+      const v = vals.slice(lo)
+      if (vista === 'mensual') { series[a] = v.map((x) => (x === null ? null : x * 100)); continue }
+      let acc: number | null = null
+      series[a] = v.map((x) => {
+        if (x === null) return null
+        acc = (acc ?? 1) * (1 + x)
+        return (acc - 1) * 100
+      })
+    }
+    return { meses: ms, series }
+  }, [serie, vista, desde])
+
+  const panels = data ? [...data.afps, data.total] : []
+  const btn = { marginRight: 4 }
+  return (
+    <div className="afp">
+      <h2>AFP · Rentabilidad de la cartera de acciones</h2>
+      <p className="muted">
+        Para cada AFP y fondo: la cartera de acciones nacionales (ACC) al cierre del mes anterior, valorizada al cierre
+        del mes con <strong>los mismos nominales</strong> (no considera compras ni ventas del mes), más los dividendos y
+        lo recibido por acciones corporativas (divisiones, canjes, derechos de suscripción), que van debajo de cada acción.
+      </p>
+      {error && <p className="error-text">{error}</p>}
+      <p>
+        <strong>Fondo:</strong>{' '}
+        {(data?.fondos ?? ['A', 'B', 'C', 'D', 'E']).map((f) => (
+          <button key={f} className={f === fondo ? 'active' : ''} style={btn} onClick={() => setFondo(f)}>{f}</button>
+        ))}{' '}
+        <strong style={{ marginLeft: '1em' }}>Ordenar por:</strong>{' '}
+        <select value={orden} onChange={(e) => setOrden(e.target.value as Orden)}>
+          {(Object.keys(ORDEN_LABEL) as Orden[]).map((k) => <option key={k} value={k}>{ORDEN_LABEL[k]}</option>)}
+        </select>{' '}
+        <strong style={{ marginLeft: '1em' }}>Mostrar:</strong>{' '}
+        <label><input type="checkbox" checked={todas} onChange={(e) => setTodas(e.target.checked)} /> todas</label>{' '}
+        {!todas && (
+          <>las primeras <input type="number" min={1} max={300} value={n} style={{ width: '4em' }}
+            onChange={(e) => setN(Math.max(1, Number(e.target.value) || 1))} /></>
+        )}
+      </p>
+      {data && (
+        <p style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <strong>Mes:</strong>
+          <button onClick={() => setMes(meses[idx - 1])} disabled={idx <= 0}>◀</button>
+          <select value={data.mes} onChange={(e) => setMes(e.target.value)}>
+            {[...meses].reverse().map((m) => <option key={m} value={m}>{mesLargo(m)}</option>)}
+          </select>
+          <button onClick={() => setMes(meses[idx + 1])} disabled={idx >= meses.length - 1}>▶</button>
+          <input type="range" min={0} max={meses.length - 1} value={idx} style={{ width: '22em' }}
+            onChange={(e) => setMes(meses[Number(e.target.value)])} />
+          <span className="muted">{mesLargo(meses[0])} – {mesLargo(meses[meses.length - 1])}</span>
+          {loading && <span className="muted">cargando…</span>}
+        </p>
+      )}
+      {!data && !error && <p className="muted">Calculando (la primera vez, o si cambiaron los datos, tarda ~30 s)…</p>}
+      {data && (
+        <>
+          <h3>Fondo {data.fondo} · {mesLargo(data.mes)} <span className="muted" style={{ fontWeight: 400, fontSize: '0.85rem' }}>
+            (cartera al {data.total.fecha_ini}, precios al {data.total.fecha_fin})</span></h3>
+          <div style={{ display: 'flex', gap: '0.6rem', overflowX: 'auto', alignItems: 'flex-start', paddingBottom: '0.5rem' }}>
+            {panels.map((p) => (
+              <Panel key={p.afp} p={p} orden={orden} n={todas ? null : n} hover={hover} setHover={setHover} />
+            ))}
+          </div>
+          <p className="muted" style={{ fontSize: '0.8rem' }}>
+            Retorno de la acción = (nominales × precio final + dividendos + lo recibido) / (nominales × precio inicial) − 1.
+            Debajo de cada acción, sus eventos del mes; en la columna Retorno, lo que aporta cada uno sobre el valor inicial
+            de la acción. Split y liberadas multiplican los nominales. Emisión de pago: valor teórico del derecho
+            (ratio × (precio ex teórico − suscripción)); si la suscripción es en US$ o UF no se valoriza. ⚠ = hay una nota:
+            pasa el mouse para verla. Montos en millones de pesos.
+          </p>
+        </>
+      )}
+
+      <h3 style={{ marginTop: '1.5rem' }}>Rentabilidad por AFP · Fondo {fondo}</h3>
+      <p style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <button className={vista === 'acumulada' ? 'active' : ''} onClick={() => setVista('acumulada')}>Acumulada</button>
+        <button className={vista === 'mensual' ? 'active' : ''} onClick={() => setVista('mensual')}>Mensual</button>
+        <span>desde</span>
+        <select value={desde} onChange={(e) => setDesde(e.target.value)}>
+          {(serie?.meses ?? []).map((m) => <option key={m} value={m}>{mesLargo(m)}</option>)}
+        </select>
+        <span className="muted">Total AFP: todas las AFP sumadas (ponderado por monto), en línea punteada.</span>
+      </p>
+      {!serie && <p className="muted">Calculando…</p>}
+      {chart && (
+        <AfpLinesChart meses={chart.meses} series={chart.series} mes={data?.mes} decimals={vista === 'mensual' ? 2 : 1}
+          onPick={(m) => setMes(m)} />
+      )}
+      <p>
+        <strong>Descargar CSV:</strong>{' '}
+        <a href={afpRentabilidadExportUrl('resumen', fondo)}>rentabilidad del fondo {fondo}</a>{' · '}
+        <a href={afpRentabilidadExportUrl('detalle', fondo)}>detalle por acción del fondo {fondo}</a>{' · '}
+        <a href={afpRentabilidadExportUrl('resumen')}>rentabilidad, todos los fondos</a>
+        <span className="muted"> (todos los meses; retornos como fracción; se rearma al consolidar CarterasAFP o si
+          cambian dividendos o eventos)</span>
+      </p>
+    </div>
+  )
+}

@@ -4,6 +4,7 @@ import { AfpAgregadaPage } from './pages/AfpAgregadaPage'
 import { AfpConsolidatePage } from './pages/AfpConsolidatePage'
 import { AfpAgregadaQueryPage } from './pages/AfpAgregadaQueryPage'
 import { AfpRankingPage } from './pages/AfpRankingPage'
+import { AfpRentabilidadPage } from './pages/AfpRentabilidadPage'
 import { AfpQueryPage } from './pages/AfpQueryPage'
 import { AnalysisPage } from './pages/AnalysisPage'
 import { DividendsPage } from './pages/DividendsPage'
@@ -12,6 +13,8 @@ import { EodhdPage } from './pages/EodhdPage'
 import { EodhdDownloadPage } from './pages/EodhdDownloadPage'
 import { EodhdBulkPage } from './pages/EodhdBulkPage'
 import { EodhdFundPage } from './pages/EodhdFundPage'
+import { EodhdMercadoPage } from './pages/EodhdMercadoPage'
+import { AnalisisMontoPage } from './pages/AnalisisMontoPage'
 import { EodhdFundDownloadPage } from './pages/EodhdFundDownloadPage'
 import { InvestmentEvolutionPage } from './pages/InvestmentEvolutionPage'
 import { ManualEntryPage } from './pages/ManualEntryPage'
@@ -27,9 +30,9 @@ import { SafpPage } from './pages/SafpPage'
 import { RunPage } from './pages/RunPage'
 import { StockPage } from './pages/StockPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'analisis_monto'
 
-// Cuatro filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD; carteras AFP.
+// Cinco filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD; carteras AFP; análisis.
 const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
   {
     title: 'Dividendos',
@@ -66,6 +69,7 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'eodhd_bulk', label: 'Descarga bulk (por día)' },
       { id: 'eodhd_fund_descarga', label: 'Descarga fundamentales' },
       { id: 'eodhd_fund', label: 'Ver fundamentales' },
+      { id: 'eodhd_mercado', label: 'Monedas e índices' },
     ],
   },
   {
@@ -76,6 +80,13 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'afp_consultar', label: 'Consultar' },
       { id: 'afp_agregada_consultar', label: 'Consultar agregada' },
       { id: 'afp_ranking', label: 'Ranking acciones' },
+      { id: 'afp_rentabilidad', label: 'Rentabilidad' },
+    ],
+  },
+  {
+    title: 'Análisis',
+    tabs: [
+      { id: 'analisis_monto', label: 'Monto transado por sector' },
     ],
   },
 ]
@@ -127,6 +138,8 @@ function App() {
       {tab === 'eodhd_bulk' && <EodhdBulkPage />}
       {tab === 'eodhd_fund_descarga' && <EodhdFundDownloadPage />}
       {tab === 'eodhd_fund' && <EodhdFundPage />}
+      {tab === 'eodhd_mercado' && <EodhdMercadoPage />}
+      {tab === 'analisis_monto' && <AnalisisMontoPage />}
       {tab === 'documents' && <DocumentsPage />}
       {tab === 'jobs' && <JobsPage />}
       {tab === 'afp_consolidar' && <AfpConsolidatePage />}
@@ -134,6 +147,7 @@ function App() {
       {tab === 'afp_consultar' && <AfpQueryPage />}
       {tab === 'afp_agregada_consultar' && <AfpAgregadaQueryPage />}
       {tab === 'afp_ranking' && <AfpRankingPage />}
+      {tab === 'afp_rentabilidad' && <AfpRentabilidadPage />}
       {tab === 'analysis' && <AnalysisPage />}
       {tab === 'dividends' && <DividendsPage />}
       {tab === 'stocks' && <StockPage />}

@@ -1,15 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AfpLinesChart } from '../components/AfpLinesChart'
 import { afpActivoExportUrl, api, type AfpActivoSerie, type AfpRanking, type AfpRankingPanel } from '../lib/api'
 import {
   activoText, afpName, canvasSize, ordenFijo, commonScale, drawFrame, fmtValue, isActivo, MEDIDA_LABEL, mesLargo, panelRows,
   panelSubtitle, stockColor, type Medida, type Modo,
 } from '../lib/afpRanking'
-
-// Colores fijos por AFP (paleta categórica validada, en orden fijo; las AFP que ya no existen van en gris).
-const AFP_COLOR: Record<string, string> = {
-  cap: '#257de0', cup: '#f47230', hab: '#00b894', mod: '#f2a600', pli: '#ee7fac', prv: '#008a17', uno: '#6a4ce2',
-}
-const afpColor = (a: string) => AFP_COLOR[a] ?? '#9c9c9c'
 
 function Panel({ p, medida, modo, n, escala, hover, setHover }: {
   p: AfpRankingPanel; medida: Medida; modo: Modo; n: number; escala: number | null
@@ -54,97 +49,6 @@ function Panel({ p, medida, modo, n, escala, hover, setHover }: {
           </div>
         )
       })}
-    </div>
-  )
-}
-
-/** Inversión activa de cada AFP en el tiempo (líneas), con cursor y tooltip; clic = ir a ese mes. */
-function ActivoChart({ serie, bench, mes, onPick }: {
-  serie: AfpActivoSerie; bench: 'ind' | 'prom'; mes: string; onPick: (m: string) => void
-}) {
-  const [hi, setHi] = useState<number | null>(null)
-  const svgRef = useRef<SVGSVGElement>(null)
-  const W = 1100, H = 300, L = 44, R = 90, T = 12, B = 28
-  const afps = Object.keys(serie.afps).filter((a) => a !== 'total' && serie.afps[a][bench].some((v) => v !== null))
-  const ms = serie.meses
-  const ymax = Math.max(1, ...afps.flatMap((a) => serie.afps[a][bench].filter((v): v is number => v !== null)))
-  const yTop = Math.ceil(ymax / 5) * 5
-  const x = (i: number) => L + (i / Math.max(1, ms.length - 1)) * (W - L - R)
-  const y = (v: number) => T + (1 - v / yTop) * (H - T - B)
-  const current = ms.indexOf(mes)
-  const vigentes = afps.filter((a) => serie.afps[a][bench][ms.length - 1] !== null)
-  // etiquetas al final de cada línea, separadas al menos 13 px para que no se monten
-  const endLabels = vigentes.map((a) => ({ a, ly: y(serie.afps[a][bench][ms.length - 1] as number) }))
-    .sort((p, q) => p.ly - q.ly)
-  for (let i = 1; i < endLabels.length; i++) endLabels[i].ly = Math.max(endLabels[i].ly, endLabels[i - 1].ly + 13)
-  const overflow = endLabels.length ? endLabels[endLabels.length - 1].ly - (H - B) : 0
-  if (overflow > 0) endLabels.forEach((l) => { l.ly -= overflow })
-  const years = ms.map((m, i) => [m, i] as const).filter(([m]) => m.endsWith('-01') && Number(m.slice(0, 4)) % 2 === 0)
-  const pick = (e: React.MouseEvent<SVGSVGElement>) => {
-    const r = svgRef.current!.getBoundingClientRect()
-    const px = ((e.clientX - r.left) / r.width) * W
-    return Math.max(0, Math.min(ms.length - 1, Math.round(((px - L) / (W - L - R)) * (ms.length - 1))))
-  }
-  const tip = hi !== null ? afps.map((a) => [a, serie.afps[a][bench][hi]] as const).filter(([, v]) => v !== null)
-    .sort((a, b) => (b[1] as number) - (a[1] as number)) : []
-  return (
-    <div style={{ position: 'relative', maxWidth: W }}>
-      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', cursor: 'crosshair' }}
-        onMouseMove={(e) => setHi(pick(e))} onMouseLeave={() => setHi(null)} onClick={(e) => onPick(ms[pick(e)])}>
-        {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-          <g key={f}>
-            <line x1={L} x2={W - R} y1={y(yTop * f)} y2={y(yTop * f)} stroke="currentColor" strokeOpacity={0.12} />
-            <text x={L - 6} y={y(yTop * f)} textAnchor="end" dominantBaseline="middle" fontSize={11} fill="currentColor" opacity={0.6}>
-              {Math.round(yTop * f)}%
-            </text>
-          </g>
-        ))}
-        {years.map(([m, i]) => (
-          <text key={m} x={x(i)} y={H - 8} textAnchor="middle" fontSize={11} fill="currentColor" opacity={0.6}>{m.slice(0, 4)}</text>
-        ))}
-        {current >= 0 && <line x1={x(current)} x2={x(current)} y1={T} y2={H - B} stroke="currentColor" strokeOpacity={0.35} strokeDasharray="3 3" />}
-        {afps.map((a) => {
-          const vals = serie.afps[a][bench]
-          let d = '', pen = false
-          vals.forEach((v, i) => {
-            if (v === null) { pen = false; return }
-            d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`
-            pen = true
-          })
-          return <path key={a} d={d} fill="none" stroke={afpColor(a)} strokeWidth={2} strokeOpacity={AFP_COLOR[a] ? 1 : 0.6} />
-        })}
-        {endLabels.map(({ a, ly }) => (
-          <text key={a} x={W - R + 6} y={ly} dominantBaseline="middle" fontSize={11} fill="currentColor">{afpName(a)}</text>
-        ))}
-        {hi !== null && (
-          <>
-            <line x1={x(hi)} x2={x(hi)} y1={T} y2={H - B} stroke="currentColor" strokeOpacity={0.5} />
-            {tip.map(([a, v]) => <circle key={a} cx={x(hi)} cy={y(v as number)} r={4} fill={afpColor(a)} stroke="var(--surface, #fff)" strokeWidth={2} />)}
-          </>
-        )}
-      </svg>
-      {hi !== null && (
-        <div style={{
-          position: 'absolute', top: 8, left: `${(x(hi) / W) * 100}%`, transform: x(hi) > W / 2 ? 'translateX(-105%)' : 'translateX(5%)',
-          background: 'var(--surface, #fff)', border: '1px solid #ccc', borderRadius: 4, padding: '4px 8px', fontSize: '0.78rem',
-          pointerEvents: 'none', whiteSpace: 'nowrap',
-        }}>
-          <strong>{mesLargo(ms[hi])}</strong>
-          {tip.map(([a, v]) => (
-            <div key={a}><span style={{ display: 'inline-block', width: 8, height: 8, background: afpColor(a), marginRight: 4 }} />
-              {afpName(a)}: {(v as number).toLocaleString('es-CL', { maximumFractionDigits: 1 })}%</div>
-          ))}
-          <div className="muted">clic: ver este mes</div>
-        </div>
-      )}
-      <div style={{ fontSize: '0.78rem', marginTop: 4 }}>
-        {afps.map((a) => (
-          <span key={a} style={{ marginRight: 12, whiteSpace: 'nowrap' }}>
-            <span style={{ display: 'inline-block', width: 14, height: 3, background: afpColor(a), verticalAlign: 'middle', marginRight: 4 }} />
-            {afpName(a)}
-          </span>
-        ))}
-      </div>
     </div>
   )
 }
@@ -405,7 +309,8 @@ export function AfpRankingPage() {
       </p>
       {!serie && <p className="muted">Calculando…</p>}
       {serie && data && (
-        <ActivoChart serie={serie} bench={bench} mes={data.mes} onPick={(m) => { setPlaying(false); setMes(m) }} />
+        <AfpLinesChart meses={serie.meses} mes={data.mes} onPick={(m) => { setPlaying(false); setMes(m) }}
+          series={Object.fromEntries(Object.entries(serie.afps).filter(([a]) => a !== 'total').map(([a, v]) => [a, v[bench]]))} />
       )}
     </div>
   )

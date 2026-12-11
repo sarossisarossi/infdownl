@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     afp_root: Path = Path("/mnt/data/projects/AfpAnalisis")
     # Cartera agregada (spensiones.cl): segundos entre pedidos al sitio, para no cargarlo.
     afp_agg_delay_seconds: float = 3
+    # Resultados de la sección Análisis (parquet por bolsa), p. ej. monto_transado_US.parquet.
+    analysis_dir: Path = Path(__file__).resolve().parent.parent / "data" / "analisis"
     # Token EODHD (pestaña EODHD y scripts/eodhd_check.py). Nunca se muestra ni se registra.
     eodhd_api_token: str | None = None
     # Límite de EODHD: 1000 llamadas por minuto por token. Se deja margen; lo respeta todo el proceso backend

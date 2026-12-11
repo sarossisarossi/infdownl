@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.afp import agregada_query, ranking, service
+from app.afp import agregada_query, ranking, rentabilidad, service
 from app.api.schemas import JobOut
 from app.db import get_db
 from app.jobs.runner import submit_job
@@ -190,5 +190,28 @@ def afp_ranking_activo_export(tabla: str = "resumen", fondo: str | None = None, 
         raise HTTPException(400, "separador no válido")
     gen = _or_404(ranking.activo_csv, tabla, fondo or None, sep)
     name = f"afp_inversion_activa_{tabla}{'_' + fondo if fondo else ''}.csv"
+    return StreamingResponse(gen, media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ------------------------------------------------- Rentabilidad: cartera de acciones a inicio de mes
+@router.get("/rentabilidad")
+def afp_rentabilidad(fondo: str = "A", mes: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _or_404(rentabilidad.mes_detalle, db, fondo, mes or None)
+
+
+@router.get("/rentabilidad/serie")
+def afp_rentabilidad_serie(fondo: str = "A", db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _or_404(rentabilidad.serie, db, fondo)
+
+
+@router.get("/rentabilidad/export")
+def afp_rentabilidad_export(tabla: str = "resumen", fondo: str | None = None, sep: str = ";",
+                            db: Session = Depends(get_db)):
+    """CSV de la rentabilidad guardada: tabla=resumen (por AFP y mes) o detalle (por acción, con sus eventos)."""
+    if sep not in (";", ",", "\t", "|"):
+        raise HTTPException(400, "separador no válido")
+    gen = _or_404(rentabilidad.csv_export, db, tabla, fondo or None, sep)
+    name = f"afp_rentabilidad_{tabla}{'_' + fondo if fondo else ''}.csv"
     return StreamingResponse(gen, media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})

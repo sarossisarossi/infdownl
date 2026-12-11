@@ -21,6 +21,12 @@ from app.models import EodhdExchange, EodhdFetchLog, EodhdSymbol
 
 BASE = "https://eodhd.com/api"
 EXCHANGE_CODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
+# Bolsas virtuales que EODHD atiende (exchange-symbol-list/<code>) pero que no vienen en exchanges-list.
+# Se agregan a la lista al actualizar las bolsas, para que se puedan bajar sus símbolos y precios como cualquier otra.
+VIRTUAL_EXCHANGES = {
+    "INDX": {"Code": "INDX", "Name": "Índices (bolsa virtual de EODHD)", "OperatingMIC": None, "Country": "Unknown",
+             "Currency": None, "CountryISO2": None, "CountryISO3": None},
+}
 
 EXCHANGE_FIELDS = {  # columna -> campo EODHD
     "name": "Name", "operating_mic": "OperatingMIC", "country": "Country", "currency": "Currency",
@@ -155,6 +161,8 @@ def sync_exchanges(db: Session, data: list[dict], now: datetime | None = None) -
             incoming.setdefault(code, rec)
     if not incoming:
         raise EodhdError("EODHD devolvió una lista de bolsas vacía; no se cambió nada")
+    for code, rec in VIRTUAL_EXCHANGES.items():
+        incoming.setdefault(code, rec)
     existing = {r.code: r for r in db.query(EodhdExchange)}
     n = _sync(db, EodhdExchange, existing, incoming, EXCHANGE_FIELDS, lambda k: EodhdExchange(code=k), now)
     db.add(EodhdFetchLog(kind="exchanges", exchange_code=None, fetched_at=now, **n))
@@ -191,6 +199,13 @@ def refresh_exchanges(db: Session) -> dict:
 def refresh_symbols(db: Session, exchange_code: str) -> dict:
     if not EXCHANGE_CODE_RE.match(exchange_code or ""):
         raise EodhdError(f"código de bolsa inválido: {exchange_code!r}")
+    if db.get(EodhdExchange, exchange_code) is None and exchange_code in VIRTUAL_EXCHANGES:
+        now = datetime.now(timezone.utc)
+        row = EodhdExchange(code=exchange_code, first_seen_at=now, last_seen_at=now)
+        for col, src in EXCHANGE_FIELDS.items():
+            setattr(row, col, _val(VIRTUAL_EXCHANGES[exchange_code], src))
+        db.add(row)
+        db.flush()
     if db.get(EodhdExchange, exchange_code) is None:
         raise EodhdError(f"la bolsa {exchange_code} no está en la lista; actualice primero las bolsas")
     path = f"exchange-symbol-list/{exchange_code}"

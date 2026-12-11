@@ -477,6 +477,90 @@ mezcla USD y CLP) y cada columna de la ficha la muestra; la UPA de algunas chile
 las deslistadas antiguas suelen venir sin estados financieros.
 
 
+## EODHD › Monedas e índices
+
+Tipos de cambio e índices de EODHD en una sola tabla: último valor, fecha y variación en 1 día, 1 mes, en el año
+y en 12 meses.
+
+- **Series fijas:** USD/CLP, EUR/CLP, GBP/CLP, UF (CLF/CLP); EUR/USD, GBP/USD, BRL/USD, USD/BRL, MXN/USD,
+  USD/MXN, CLP/USD; índice dólar DXY e ICE (NYICDX); IPSA (`SPIPSA`) e IGPA.
+  - **EE.UU.:** S&P 500 de precio (`GSPC`, desde 1927) y con dividendos (`SP500TR`, desde 1988); S&P 500
+    equiponderado; Nasdaq 100 y Composite; Dow Jones; VIX.
+  - **Los 11 sectores del S&P 500**, desde 1993; Inmobiliario desde 2002 y Energía desde 1989.
+  - **Mundo:** Euro Stoxx 50, DAX, CAC 40, IBEX, Nikkei, Hang Seng, Shanghai, Bovespa, IPC México.
+  - **Cobre:** Bloomberg Copper, de precio y total return.
+  - Todos en su moneda local; EODHD no tiene índices MSCI ni el FTSE 100.
+- **Calculadas:** BRL/CLP y MXN/CLP no existen en EODHD. Se arman como USDCLP / USDBRL y USDCLP / USDMXN, solo en
+  los días que tienen las dos.
+- **Descargar:** "Actualizar todas", "Actualizar marcadas" o "Bajar" en cada fila. Cada serie es 1 llamada y trae
+  la historia completa (una calculada baja sus dos patas). Usa el mismo job que *Descarga precios* y no puede
+  correr a la vez que otra descarga de precios. Los datos quedan en `eodhd.eod_price` (bolsas `FOREX` e `INDX`).
+- **Agregar serie:** cualquier código de `FOREX` o `INDX` (ej. `FOREX:CHFCLP`, `INDX:GSPC`). Se recuerda en este
+  navegador; "Quitar" lo saca de la tabla sin borrar precios. Si EODHD › Listas no tiene la lista de `FOREX` o
+  `INDX`, hay que actualizarla primero.
+- **Gráfico:** cierre de fin de mes de las series marcadas (hasta 7), en variación acumulada desde la fecha
+  elegida o en nivel.
+- **CSV:** diario o de fin de mes; separador `;` y coma decimal.
+
+Ojo:
+- `CLPUSD` viene con 5 decimales (0,00097), muy grueso; mejor usar USD/CLP.
+- La UF (`CLFCLP`) en EODHD parte recién en enero de 2025.
+- El IPSA es de precio, sin dividendos. Desde sept. 2026, con el cambio de S&P a MSCI, EODHD sigue la serie con
+  el mismo código `SPIPSA` y sin salto. EODHD no tiene índices MSCI.
+- `INDX` no aparece en la lista de bolsas de EODHD; mdhub la agrega como bolsa virtual.
+
+## Análisis › Monto transado por sector
+
+Cuánto se transó en dinero cada mes o año en una bolsa, en total y por sector, y si algún sector pesó más que
+de costumbre. Cada bolsa por separado, en su moneda y en valores nominales. Hoy están SN (Chile, CLP) y US
+(EE.UU., USD); cualquier bolsa cuyos precios se bajen en EODHD › Descarga precios aparece en la lista.
+
+**Cálculo**
+- Monto de una acción en un día = precio promedio `(open + high + low + close) / 4` × acciones transadas.
+- Solo acciones (Common Stock) con precios de EODHD, incluidas las deslistadas que estén descargadas.
+- Sector GICS de los fundamentales de EODHD. Si no viene, se traduce el sector de EODHD; si tampoco, queda en
+  "Sin sector".
+- **Calcular / Recalcular** corre en la base, por bolsa: Chile tarda segundos y EE.UU. unos 15 minutos. El
+  resultado queda en `data/analisis/monto_transado_{BOLSA}.parquet`. Si después se bajan precios más nuevos, la
+  pestaña avisa que conviene recalcular.
+
+**Problemas de los datos de EODHD que el cálculo corrige**
+- **Volumen ajustado por splits.** El precio viene sin ajustar y el volumen casi siempre en acciones de hoy. Sin
+  corregir, AAPL antes de su split 4:1 de 2020 saldría ×4, e ITAUCL antes de su agrupación de 2023 saldría
+  ÷4.500. El cálculo deshace el ajuste split por split. Un split se detecta en el salto de
+  `adjusted_close / close`: un salto ≥ ×1,9 o una razón típica (6:5, 5:4, 4:3, 3:2, 5:3), para no confundirlo
+  con un dividendo grande como los de VAPORES.
+- **Volumen bruto.** En algunos tickers el volumen viene sin ajustar (por ejemplo SOS). Para cada split se mira
+  si el volumen salta ese día en la misma proporción: si salta, ya venía bruto y no se toca.
+- **Relleno 999999,9999.** EODHD lo pone en el precio o en `adjusted_close` de algunas acciones con agrupaciones
+  de acciones sucesivas. Esos días se descartan.
+- **Días atípicos.** Son días con más de 100 veces el monto normal de la acción (media geométrica de los 20 días
+  antes y los 20 después). Pueden ser datos malos o una operación real, como la OPA de CEMENTOS en septiembre de
+  2025 o una salida a bolsa. La casilla **Sin días atípicos**, marcada por omisión, los deja fuera de las sumas.
+  En el detalle de cada celda se ven igual.
+
+**Pantalla**
+- **Mercados:** en US, NYSE, NASDAQ, AMEX, etc. Por omisión solo las bolsas principales. Los mercados OTC y PINK
+  traen datos basura de EODHD (montos absurdos) y se marcan aparte.
+- **Monto del mercado:** barras por año o mes, con el total del período o el promedio diario.
+- **Mapa de calor sector × período:**
+  - *Desvío vs su promedio (pp)*: naranja = el sector pesó más que su promedio del rango; azul = menos.
+  - *Participación (%)*: más oscuro = mayor participación.
+  - Clic en una celda: acciones que explican ese sector en ese período, con su peso, el día mayor y los días
+    atípicos.
+- **Líneas:** participación de hasta 7 sectores en el tiempo.
+- **CSV:** por sector y período, o por acción y mes.
+
+**Ojo**
+- **Cobertura en años antiguos.** EODHD tiene historia de pocas acciones viejas: en US hay 17.494 acciones con
+  precios descargados de unas 51 mil existentes, y muchas deslistadas no tienen precios. Antes de ~1995 en US (y
+  de ~2000 en Chile) hay pocas acciones, así que la participación por sector es poco representativa: mire la
+  cantidad de acciones de cada celda.
+- **Sector actual.** El sector es el de hoy según EODHD; si una empresa cambió de giro, todo su historial va al
+  sector actual.
+- **Casos no detectados.** Quedan algunos con volumen inflado en todo un mes, por ejemplo BBD (ADR de Bradesco)
+  en abril de 2002. Conviene revisar el detalle de las celdas que destaquen.
+
 ## AFP › CarterasAFP
 
 Junta los archivos de cartera de las AFP (`/mnt/data/projects/AfpAnalisis/chistAFP*`) en
@@ -576,6 +660,51 @@ guardan junto al parquet dos archivos con todos los meses y fondos:
 
 Debajo del gráfico de inversión activa hay enlaces para bajarlos en CSV (separador `;`, decimales con punto): la
 inversión activa del fondo, el peso activo por acción del fondo y la inversión activa de todos los fondos.
+
+## AFP › Rentabilidad
+
+Rentabilidad mensual de la cartera de **acciones nacionales (ACC)** de cada AFP, por fondo, con el total de las AFP.
+
+**Cálculo.** Para el mes m se toma la cartera al cierre del mes anterior (nominales y precio) y se valoriza al cierre
+del mes con **los mismos nominales** (no considera compras ni ventas del mes):
+
+    retorno = (nominales × precio final + dividendos + lo recibido por eventos) / (nominales × precio inicial) − 1
+
+La rentabilidad de la AFP es la suma de los valores finales / la suma de los iniciales − 1 (ponderada por monto).
+
+- **Qué eventos entran**: los que tienen fecha límite (último día con derecho) desde la fecha de la cartera inicial
+  hasta el día antes de la final. Un dividendo con fecha límite el mismo día de la cartera final es del mes siguiente,
+  porque ese día el precio todavía lo incluye.
+- **Dividendos** en efectivo (también "optativo"): nominales × monto pagado por acción (pesos).
+- **Split y liberadas** de la misma acción: multiplican los nominales.
+- **División, dividendo en acciones, canje**: se reciben nominales × ratio de la otra acción, a su precio final. Van
+  en una fila debajo de la acción (p. ej. VAPORES → SMSAAM en marzo 2012). Si el texto nombra varias series se
+  reciben todas (NITRATOS → POTASIOS-A y POTASIOS-B). En un canje, o si la acción desaparece de todas las carteras y
+  éstas muestran lo recibido, la acción original se entrega.
+- **Ratio contrastado con las carteras**: lo que recibieron las AFP / sus nominales (mediana). Si calza con el ratio
+  guardado al revés, se usa el de las carteras y se avisa con ⚠.
+- **Emisión de pago**: valor teórico del derecho, ratio × (precio ex teórico − suscripción), con precio ex teórico =
+  (precio con derecho + ratio × suscripción) / (1 + ratio). Si la suscripción es en US$ o UF no se valoriza (no hay
+  tipo de cambio) y se avisa.
+- **Fusión** y eventos sin clasificar: se anotan, sin cálculo.
+- **Precio final**: el de las carteras de las AFP a fin de mes; si ninguna AFP tiene la acción, el último precio
+  SAFP hasta 7 días antes; si cambió de nombre (alias registrado), el del nombre nuevo. Una acción sin precio final
+  queda fuera del cálculo y el panel muestra cuántas son y qué parte de la cartera representan.
+
+**Pantalla.** Un panel por AFP, uno al lado del otro, más el total. Columnas: peso a inicio de mes, nominales
+iniciales, precio inicial y final, dividendo por acción y retorno total. Debajo de cada acción, sus eventos del
+mes: en la columna Retorno va lo que aporta cada uno sobre el valor inicial de la acción. Se puede ordenar por
+peso, retorno o aporte (peso × retorno) y mostrar todas o las primeras N. ⚠ = hay una nota (pasa el mouse).
+Abajo, la rentabilidad **acumulada** o **mensual** de cada AFP desde el mes elegido (clic = ir a ese mes).
+
+**Archivos y CSV.** Se guardan junto al parquet consolidado `consolidado_afp_rentabilidad.parquet` (por mes, fondo
+y AFP) y `consolidado_afp_rentabilidad_detalle.parquet` (por acción, con sus eventos como filas de nivel 1). Se
+rearman al consolidar CarterasAFP, o al consultar si cambiaron los dividendos, eventos, alias o precios corregidos de
+la base (~30 s). Enlaces para bajarlos en CSV al final de la pestaña.
+
+Comparado con la tabla de Retornos (precio SAFP ajustado), el retorno por acción coincide (diferencia mediana 0);
+difiere en ~1 % de los casos, en general porque aquí se cuenta un evento que allá no (dividendos en acciones,
+emisiones de pago, repartos de capital).
 
 ## AFP › Consultar agregada
 

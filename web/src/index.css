@@ -389,3 +389,5 @@ body.busy * {
 /* --- AFP: botones de selección (fondo, AFP, columnas, benchmark) --- */
 .afp button.active { font-weight: 700; border-color: currentColor; background: var(--bg-alt); }
 .fund tr.selected td { background: var(--bg-alt); }
+
+.num { text-align: right; font-variant-numeric: tabular-nums; }
