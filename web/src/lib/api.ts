@@ -814,8 +814,9 @@ export interface AfpRentPanel {
   afp: string; fecha_ini: string; fecha_fin: string; valor_ini: number; valor_fin: number; dividendos: number
   eventos: number; retorno: number | null; cobertura: number | null; n_sin_precio: number; rows: AfpRentRow[]
 }
-export interface AfpRent { fondo: string; mes: string; meses: string[]; fondos: string[]; afps: AfpRentPanel[]; total: AfpRentPanel }
-export interface AfpRentSerie { fondo: string; meses: string[]; afps: Record<string, (number | null)[]> }
+export interface AfpRentIpsa { fecha_ini: string; valor_ini: number; fecha_fin: string; valor_fin: number; retorno: number }
+export interface AfpRent { fondo: string; mes: string; meses: string[]; fondos: string[]; afps: AfpRentPanel[]; total: AfpRentPanel; ipsa: AfpRentIpsa | null }
+export interface AfpRentSerie { fondo: string; meses: string[]; afps: Record<string, (number | null)[]>; ipsa: (number | null)[] }
 
 export interface MercadoRow {
   key: string; group: string; calc: boolean; name: string; in_list: boolean; delisted: boolean

@@ -787,6 +787,38 @@ mes: en la columna Retorno va lo que aporta cada uno sobre el valor inicial de l
 peso, retorno o aporte (peso × retorno) y mostrar todas o las primeras N. ⚠ = hay una nota (pasa el mouse).
 Abajo, la rentabilidad **acumulada** o **mensual** de cada AFP desde el mes elegido (clic = ir a ese mes).
 
+**Comparación con el IPSA.** Cada mes muestra el retorno del IPSA en las **mismas fechas** que la cartera: el
+cierre del día de la cartera inicial y el del día del precio final. Si una fecha no tiene cierre, se usa el
+último cierre anterior, hasta 7 días antes. Con la serie del IPSA:
+
+- Arriba de los paneles van su retorno y los valores usados. Cada panel trae «vs IPSA», la diferencia en
+  puntos porcentuales.
+- El gráfico de abajo agrega una línea gris del IPSA, en acumulado o mensual; se puede ocultar con la casilla.
+  En acumulado se muestra el total AFP y el IPSA del período elegido.
+
+**Video.** La fila «Video» genera una animación (MP4 si el navegador lo permite, si no WebM) entre dos meses, con
+los segundos por mes elegidos (el último mes queda el doble). Cada cuadro es un mes:
+
+- Arriba, el fondo y el mes, con el retorno del total AFP y del IPSA.
+- Un panel por AFP y el total, con su retorno, «vs IPSA», y las acciones con peso, una barra de retorno (verde
+  sube, rojo baja; escala común a todo el video, y una marca negra en la punta si la barra se sale) y el retorno.
+- Abajo, la rentabilidad acumulada desde el primer mes del video, que se va dibujando hasta el mes del cuadro,
+  con ejes fijos para todo el video.
+
+Usa el orden, la cantidad de acciones y la casilla IPSA de la pantalla. Cada AFP queda siempre en el mismo lugar,
+como en el video del Ranking. La grabación dura lo mismo que el video: conviene dejar la pestaña visible.
+
+Cuidados:
+
+- **Precio vs dividendos.** El IPSA de EODHD es el índice de **precio**, sin dividendos, y la rentabilidad de
+  las carteras incluye dividendos. La comparación favorece a las carteras en unos 2 % a 4 % al año.
+- **De dónde sale el IPSA.** Es la serie `INDX:SPIPSA`, que se baja en Monedas e índices › EODHD. Si no está
+  bajada, la comparación no aparece.
+- **El rezago es real.** Pese a los dividendos, el total AFP del fondo A rindió menos que el IPSA en la mayoría
+  de los años. Se revisó con precios de EODHD para 2023–2024: la misma cartera da 9,7 % y 4,8 %, frente a 11,8 %
+  y 3,6 % del cálculo, así que el rezago no es un error de cálculo. Viene de la composición: más peso en LTM,
+  Enel Américas y retail, y menos en bancos que el índice.
+
 **Archivos y CSV.** Se guardan junto al parquet consolidado `consolidado_afp_rentabilidad.parquet` (por mes, fondo
 y AFP) y `consolidado_afp_rentabilidad_detalle.parquet` (por acción, con sus eventos como filas de nivel 1). Se
 rearman al consolidar CarterasAFP, o al consultar si cambiaron los dividendos, eventos, alias o precios corregidos de

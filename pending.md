@@ -33,6 +33,8 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
   deslistadas) y casos de volumen inflado no detectados (BBD 2002-04). OTC/PINK quedan excluidos por basura.
 - [a revisar] Jobs huérfanos: si uvicorn se recarga (--reload) con un job corriendo, el job queda "running" para
   siempre; no hay limpieza al arrancar.
+- Hecho: AFP › Rentabilidad compara con el IPSA del mismo período (2026-12-11). Idea: agregar el IPSA al CSV
+  resumen y, si EODHD llega a tener un IPSA con dividendos, usarlo.
 - Pendiente: pestaña **Performance** (por definir con el usuario; quizás ya cubierta por Rentabilidad).
 - Pendiente: consolidar `cartera_mensual_2026.csv`, que cambió desde la última consolidación (2026-11-05).
 

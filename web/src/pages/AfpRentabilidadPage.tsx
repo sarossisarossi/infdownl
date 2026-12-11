@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { AfpLinesChart } from '../components/AfpLinesChart'
+import { AfpLinesChart, afpColor } from '../components/AfpLinesChart'
 import { afpRentabilidadExportUrl, api, type AfpRent, type AfpRentPanel, type AfpRentRow, type AfpRentSerie } from '../lib/api'
 import { afpName, fmtMM, mesLargo } from '../lib/afpRanking'
+import { drawRentFrame, escalaRetorno, grabarVideo, ordenFijoRent, rentCanvasSize, type RentChart } from '../lib/afpRentVideo'
 
 type Orden = 'peso' | 'mejor' | 'peor' | 'aporte_mas' | 'aporte_menos'
 const ORDEN_LABEL: Record<Orden, string> = {
@@ -33,9 +34,14 @@ function sortRows(rows: AfpRentRow[], orden: Orden): AfpRentRow[] {
 }
 
 const GRID = '1.7em 6.6em 3.9em 7.6em 5.4em 5.4em 4.4em 5em'
+// IPSA en el gráfico: tinta neutra oscura, sólida (las AFP usan la paleta categórica; el total, punteado)
+const IPSA_COLOR = '#5f5f5f'
+const IPSA = 'ipsa'
+const pp = (v: number) => `${v > 0 ? '+' : ''}${(v * 100).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} pp`
 
-function Panel({ p, orden, n, hover, setHover }: {
+function Panel({ p, orden, n, hover, setHover, ipsa }: {
   p: AfpRentPanel; orden: Orden; n: number | null; hover: string | null; setHover: (v: string | null) => void
+  ipsa: number | null
 }) {
   const all = sortRows(p.rows, orden)
   const rows = n === null ? all : all.slice(0, n)
@@ -50,6 +56,11 @@ function Panel({ p, orden, n, hover, setHover }: {
         <span style={{ fontWeight: 600 }}>{afpName(p.afp)}</span>
         <span style={{ fontSize: '1.15rem', fontWeight: 600, color: tone(p.retorno) }}>{pct(p.retorno)}</span>
       </div>
+      {ipsa !== null && p.retorno !== null && (
+        <div style={{ fontSize: '0.75rem', textAlign: 'right' }} title="Retorno de la cartera menos el del IPSA (de precio, sin dividendos) en las mismas fechas">
+          <span className="muted">vs IPSA </span><span style={{ color: tone(p.retorno - ipsa) }}>{pp(p.retorno - ipsa)}</span>
+        </div>
+      )}
       <div className="muted" style={{ fontSize: '0.75rem' }}>
         Cartera ACC al {p.fecha_ini}: {fmtMM(p.valor_ini)} MM$ · {p.rows.length} acciones
       </div>
@@ -135,8 +146,12 @@ export function AfpRentabilidadPage() {
   const [hover, setHover] = useState<string | null>(null)
   const [vista, setVista] = useState<'acumulada' | 'mensual'>('acumulada')
   const [desde, setDesde] = useState('')
+  const [conIpsa, setConIpsa] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [exp, setExp] = useState({ desde: '', hasta: '', seg: 0.8 })
+  const [exporting, setExporting] = useState<string | null>(null)
+  const cancelExport = useRef(false)
   const cache = useRef(new Map<string, AfpRent>())
 
   const load = (f: string, m?: string) => {
@@ -170,13 +185,87 @@ export function AfpRentabilidadPage() {
   const meses = useMemo(() => data?.meses ?? [], [data])
   const idx = data ? meses.indexOf(data.mes) : -1
 
+  // rango del video por defecto: los últimos 24 meses
+  useEffect(() => {
+    if (meses.length) setExp((e) => ({
+      ...e, desde: e.desde && meses.includes(e.desde) ? e.desde : meses[Math.max(0, meses.length - 24)],
+      hasta: e.hasta && meses.includes(e.hasta) ? e.hasta : meses[meses.length - 1],
+    }))
+  }, [meses])
+
+  const download = (blob: Blob, name: string) => {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = name
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+  }
+
+  /** Video: un cuadro por mes con los paneles de todas las AFP (filtros de la pantalla) y abajo el acumulado. */
+  const exportVideo = async () => {
+    const lo = meses.indexOf(exp.desde), hi = meses.indexOf(exp.hasta)
+    if (lo < 0 || hi < lo || !serie) { setError('Rango del video no válido'); return }
+    cancelExport.current = false
+    setError(null)
+    try {
+      const ms = meses.slice(lo, hi + 1)
+      const frames: AfpRent[] = new Array(ms.length)
+      let done = 0
+      const queue = ms.map((m, i) => [m, i] as const)
+      const worker = async () => {
+        for (let job = queue.shift(); job; job = queue.shift()) {
+          if (cancelExport.current) return
+          frames[job[1]] = await load(fondo, job[0])
+          setExporting(`Preparando ${++done}/${ms.length} meses…`)
+        }
+      }
+      await Promise.all([worker(), worker(), worker(), worker()])
+      if (cancelExport.current) return
+      // acumulado desde el primer mes del video (cada AFP parte en 0 al entrar)
+      const ch: RentChart = { meses: ms, series: {} }
+      const fuentes: Record<string, (number | null)[]> = conIpsa && serie.ipsa ? { ...serie.afps, ipsa: serie.ipsa } : serie.afps
+      for (const [k, vals] of Object.entries(fuentes)) {
+        let acc: number | null = null
+        ch.series[k] = ms.map((m) => {
+          const x = vals[serie.meses.indexOf(m)]
+          if (x === null || x === undefined) return null
+          acc = (acc ?? 1) * (1 + x)
+          return (acc - 1) * 100
+        })
+      }
+      const rowsOf = (p: AfpRentPanel) => { const r = sortRows(p.rows, orden); return todas ? r : r.slice(0, n) }
+      const orden_ = ordenFijoRent(frames)
+      const nRows = Math.max(1, ...frames.flatMap((d) => [...d.afps, d.total].map((p) => rowsOf(p).length)))
+      const c = document.createElement('canvas')
+      Object.assign(c, rentCanvasSize(orden_.length + 1, nRows))
+      c.style.cssText = 'position:fixed;left:-100000px;top:0'
+      document.body.appendChild(c)
+      const ctx = c.getContext('2d')!
+      const opts = {
+        orden: orden_, rowsOf, escala: escalaRetorno(frames, rowsOf), chart: ch, conIpsa,
+        subtitulo: `Rentabilidad de la cartera de acciones nacionales (ACC) a inicio de mes, mismos nominales, con dividendos y eventos · `
+          + `${todas ? 'todas las acciones' : `las primeras ${n}`} por ${ORDEN_LABEL[orden]}`
+          + (conIpsa ? ' · IPSA de precio (sin dividendos)' : ''),
+      }
+      const out = await grabarVideo(c, frames.length, (i) => drawRentFrame(ctx, frames[i], opts), exp.seg,
+        (i) => setExporting(`Grabando ${mesLargo(frames[i].mes)} (${i + 1}/${frames.length})…`), () => cancelExport.current)
+      c.remove()
+      if (out) download(out.blob, `rentabilidad_fondo${fondo}_${exp.desde}_${exp.hasta}.${out.ext}`)
+    } catch (e) {
+      setError(`No se pudo exportar: ${(e as Error).message}`)
+    } finally {
+      setExporting(null)
+    }
+  }
+
   // serie del gráfico: mensual, o acumulada desde `desde` (las AFP que entran después parten en 0 al entrar)
   const chart = useMemo(() => {
     if (!serie) return null
     const lo = Math.max(0, serie.meses.indexOf(desde))
     const ms = serie.meses.slice(lo)
     const series: Record<string, (number | null)[]> = {}
-    for (const [a, vals] of Object.entries(serie.afps)) {
+    const all: Record<string, (number | null)[]> = conIpsa && serie.ipsa ? { ...serie.afps, [IPSA]: serie.ipsa } : serie.afps
+    for (const [a, vals] of Object.entries(all)) {
       const v = vals.slice(lo)
       if (vista === 'mensual') { series[a] = v.map((x) => (x === null ? null : x * 100)); continue }
       let acc: number | null = null
@@ -187,7 +276,13 @@ export function AfpRentabilidadPage() {
       })
     }
     return { meses: ms, series }
-  }, [serie, vista, desde])
+  }, [serie, vista, desde, conIpsa])
+  // acumulado del período elegido: total AFP vs IPSA
+  const resumen = useMemo(() => {
+    if (!chart || vista !== 'acumulada') return null
+    const last = (k: string) => { const v = chart.series[k]; if (!v) return null; for (let i = v.length - 1; i >= 0; i--) if (v[i] !== null) return v[i] as number; return null }
+    return { total: last('total'), ipsa: last(IPSA) }
+  }, [chart, vista])
 
   const panels = data ? [...data.afps, data.total] : []
   const btn = { marginRight: 4 }
@@ -230,14 +325,50 @@ export function AfpRentabilidadPage() {
           {loading && <span className="muted">cargando…</span>}
         </p>
       )}
+      {data && (
+        <p style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <strong>Video:</strong>
+          <span>desde</span>
+          <select value={exp.desde} onChange={(e) => setExp({ ...exp, desde: e.target.value })} disabled={!!exporting}>
+            {meses.map((m) => <option key={m} value={m}>{mesLargo(m)}</option>)}
+          </select>
+          <span>hasta</span>
+          <select value={exp.hasta} onChange={(e) => setExp({ ...exp, hasta: e.target.value })} disabled={!!exporting}>
+            {meses.map((m) => <option key={m} value={m}>{mesLargo(m)}</option>)}
+          </select>
+          <span>segundos por mes</span>
+          <input type="number" min={0.2} max={5} step={0.1} value={exp.seg} style={{ width: '4em' }} disabled={!!exporting}
+            onChange={(e) => setExp({ ...exp, seg: Math.max(0.2, Number(e.target.value) || 0.8) })} />
+          {exporting
+            ? <><span className="muted">{exporting}</span><button onClick={() => { cancelExport.current = true }}>Cancelar</button></>
+            : <button onClick={exportVideo} disabled={!serie}>Generar video</button>}
+          <span className="muted">
+            ({Math.max(0, meses.indexOf(exp.hasta) - meses.indexOf(exp.desde) + 1)} meses ≈{' '}
+            {Math.round(Math.max(0, meses.indexOf(exp.hasta) - meses.indexOf(exp.desde) + 2) * exp.seg)} s; la grabación
+            dura lo mismo · usa el orden, las acciones mostradas y la casilla IPSA de la pantalla)
+          </span>
+        </p>
+      )}
       {!data && !error && <p className="muted">Calculando (la primera vez, o si cambiaron los datos, tarda ~30 s)…</p>}
       {data && (
         <>
           <h3>Fondo {data.fondo} · {mesLargo(data.mes)} <span className="muted" style={{ fontWeight: 400, fontSize: '0.85rem' }}>
             (cartera al {data.total.fecha_ini}, precios al {data.total.fecha_fin})</span></h3>
+          <p style={{ marginTop: 0 }}>
+            <strong>IPSA mismo período:</strong>{' '}
+            {data.ipsa
+              ? <><span style={{ color: tone(data.ipsa.retorno), fontWeight: 600 }}>{pct(data.ipsa.retorno)}</span>{' '}
+                <span className="muted">({num(data.ipsa.valor_ini)} el {data.ipsa.fecha_ini} → {num(data.ipsa.valor_fin)} el {data.ipsa.fecha_fin})
+                  {data.total.retorno !== null && <> · Total AFP {pp(data.total.retorno - data.ipsa.retorno)} vs IPSA</>}</span></>
+              : <span className="muted">sin datos del IPSA para esas fechas (bájelo en Monedas e índices › EODHD)</span>}
+            <br /><span className="muted" style={{ fontSize: '0.8rem' }}>
+              El IPSA de EODHD es de <b>precio</b> (sin dividendos) y la rentabilidad de las carteras incluye dividendos:
+              la comparación favorece a las carteras en el rendimiento por dividendo (unos 2 % a 4 % al año).</span>
+          </p>
           <div style={{ display: 'flex', gap: '0.6rem', overflowX: 'auto', alignItems: 'flex-start', paddingBottom: '0.5rem' }}>
             {panels.map((p) => (
-              <Panel key={p.afp} p={p} orden={orden} n={todas ? null : n} hover={hover} setHover={setHover} />
+              <Panel key={p.afp} p={p} orden={orden} n={todas ? null : n} hover={hover} setHover={setHover}
+                ipsa={data.ipsa?.retorno ?? null} />
             ))}
           </div>
           <p className="muted" style={{ fontSize: '0.8rem' }}>
@@ -258,12 +389,23 @@ export function AfpRentabilidadPage() {
         <select value={desde} onChange={(e) => setDesde(e.target.value)}>
           {(serie?.meses ?? []).map((m) => <option key={m} value={m}>{mesLargo(m)}</option>)}
         </select>
-        <span className="muted">Total AFP: todas las AFP sumadas (ponderado por monto), en línea punteada.</span>
+        <label><input type="checkbox" checked={conIpsa} onChange={(e) => setConIpsa(e.target.checked)} /> IPSA</label>
+        <span className="muted">Total AFP: todas las AFP sumadas (ponderado por monto), en línea punteada. IPSA: de precio, sin dividendos, en gris.</span>
       </p>
       {!serie && <p className="muted">Calculando…</p>}
       {chart && (
-        <AfpLinesChart meses={chart.meses} series={chart.series} mes={data?.mes} decimals={vista === 'mensual' ? 2 : 1}
-          onPick={(m) => setMes(m)} />
+        <>
+          {resumen && resumen.total !== null && resumen.ipsa !== null && (
+            <p style={{ marginBottom: 4 }}>
+              Acumulado desde {mesLargo(chart.meses[0])}: <b>Total AFP {resumen.total > 0 ? '+' : ''}{num(resumen.total, 1)}%</b>
+              {' '}· <b>IPSA {resumen.ipsa > 0 ? '+' : ''}{num(resumen.ipsa, 1)}%</b>
+              <span className="muted"> (diferencia {resumen.total - resumen.ipsa > 0 ? '+' : ''}{num(resumen.total - resumen.ipsa, 1)} puntos)</span>
+            </p>
+          )}
+          <AfpLinesChart meses={chart.meses} series={chart.series} mes={data?.mes} decimals={vista === 'mensual' ? 2 : 1}
+            onPick={(m) => setMes(m)} colorOf={(k) => (k === IPSA ? IPSA_COLOR : afpColor(k))}
+            nameOf={(k) => (k === IPSA ? 'IPSA' : afpName(k))} />
+        </>
       )}
       <p>
         <strong>Descargar CSV:</strong>{' '}

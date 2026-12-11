@@ -78,7 +78,7 @@ export function AfpLinesChart({ meses, series, mes, onPick, decimals = 1, colorO
             pen = true
           })
           return <path key={a} d={d} fill="none" stroke={colorOf(a)} strokeWidth={2}
-            strokeDasharray={a === 'total' ? '5 3' : undefined} strokeOpacity={colorOf !== afpColor || AFP_COLOR[a] || a === 'total' ? 1 : 0.6} />
+            strokeDasharray={a === 'total' ? '5 3' : undefined} strokeOpacity={colorOf(a) === '#9c9c9c' ? 0.6 : 1} />
         })}
         {endLabels.map(({ a, ly }) => (
           <text key={a} x={W - R + 6} y={ly} dominantBaseline="middle" fontSize={11} fill="currentColor">{nameOf(a)}</text>

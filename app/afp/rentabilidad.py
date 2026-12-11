@@ -463,6 +463,35 @@ def _f(x):
     return None if x is None or (isinstance(x, float) and x != x) else x
 
 
+IPSA_KEY = "INDX:SPIPSA"
+IPSA_MAX_GAP = 7  # días: si el IPSA no tiene cierre hasta 7 días antes de la fecha, no se compara
+
+
+def _ipsa(db) -> tuple[list[date], list[float]]:
+    """Cierres diarios del IPSA (índice de precio, sin dividendos) bajados de EODHD (Monedas e índices)."""
+    from app.ingest import eodhd_mercado as mk
+
+    pts = mk.series_data(db, [IPSA_KEY])[IPSA_KEY]
+    return [d for d, _ in pts], [v for _, v in pts]
+
+
+def _ipsa_at(ipsa: tuple[list[date], list[float]], d: date) -> tuple[date, float] | None:
+    dates, vals = ipsa
+    i = bisect.bisect_right(dates, d)
+    if not i or (d - dates[i - 1]).days > IPSA_MAX_GAP:
+        return None
+    return dates[i - 1], vals[i - 1]
+
+
+def ipsa_periodo(ipsa: tuple[list[date], list[float]], d0: date, d1: date) -> dict | None:
+    """Retorno del IPSA entre los cierres de d0 y d1 (las mismas fechas de la cartera y del precio final)."""
+    a, b = _ipsa_at(ipsa, d0), _ipsa_at(ipsa, d1)
+    if not a or not b:
+        return None
+    return {"fecha_ini": a[0].isoformat(), "valor_ini": a[1], "fecha_fin": b[0].isoformat(), "valor_fin": b[1],
+            "retorno": b[1] / a[1] - 1}
+
+
 def mes_detalle(db, fondo: str, mes: str | None = None) -> dict:
     """Paneles de un mes: por AFP (y total) la rentabilidad y el detalle por acción con sus eventos debajo."""
     output = ensure(db)
@@ -550,7 +579,9 @@ def mes_detalle(db, fondo: str, mes: str | None = None) -> dict:
              "eventos": sum(p["eventos"] for p in panels), "retorno": v1 / v0ok - 1 if v0ok else None,
              "cobertura": v0ok / v0 if v0 else None, "n_sin_precio": sum(1 for a in mains if a["sin_precio"]),
              "rows": build_rows(mains, {k: list(v.values()) for k, v in agg_subs.items()}, v0)}
-    return {"fondo": fondo, "mes": mes, "meses": meses, "fondos": fondos, "afps": panels, "total": total}
+    ipsa = ipsa_periodo(_ipsa(db), date.fromisoformat(total["fecha_ini"]), date.fromisoformat(total["fecha_fin"]))
+    return {"fondo": fondo, "mes": mes, "meses": meses, "fondos": fondos, "afps": panels, "total": total,
+            "ipsa": ipsa}
 
 
 def serie(db, fondo: str) -> dict:
@@ -569,7 +600,16 @@ def serie(db, fondo: str) -> dict:
         t[0] += r["valor_fin"]
         t[1] += r["valor_ini_valorado"]
     afps["total"] = [tot[m][0] / tot[m][1] - 1 if tot[m][1] else None for m in meses]
-    return {"fondo": fondo, "meses": meses, "afps": afps}
+    # IPSA en las mismas fechas de cada mes (cartera al cierre del mes anterior, precios al cierre del mes)
+    fechas: dict[str, tuple[date, date]] = {}
+    for r in res:
+        fechas.setdefault(r["mes"], (r["fecha_ini"], r["fecha_fin"]))
+    ix = _ipsa(db)
+    ipsa = []
+    for m in meses:
+        p = ipsa_periodo(ix, *fechas[m])
+        ipsa.append(p["retorno"] if p else None)
+    return {"fondo": fondo, "meses": meses, "afps": afps, "ipsa": ipsa}
 
 
 def csv_export(db, tabla: str, fondo: str | None = None, sep: str = ";"):

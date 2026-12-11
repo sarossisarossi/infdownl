@@ -143,3 +143,18 @@ def test_compute_skips_gaps():
     h = {("hab", "A"): [(date(2012, 1, 31), {"A": (1.0, 1.0, None)}), (date(2012, 3, 30), {"A": (1.0, 2.0, None)})]}
     det, res = _compute(h, {})
     assert res["mes"] == []
+
+
+def test_ipsa_periodo_mismas_fechas():
+    from datetime import date
+
+    from app.afp.rentabilidad import ipsa_periodo
+
+    ix = ([date(2026, 6, 29), date(2026, 6, 30), date(2026, 7, 30), date(2026, 7, 31)], [99.0, 100.0, 104.0, 102.0])
+    p = ipsa_periodo(ix, date(2026, 6, 30), date(2026, 7, 31))
+    assert p["retorno"] == pytest.approx(0.02) and p["fecha_ini"] == "2026-06-30"
+    # fecha sin cierre (fin de semana): el último cierre anterior
+    assert ipsa_periodo(ix, date(2026, 7, 1), date(2026, 8, 2))["retorno"] == pytest.approx(102 / 100 - 1)
+    # más de 7 días sin dato: no se compara
+    assert ipsa_periodo(ix, date(2026, 6, 30), date(2026, 8, 15)) is None
+    assert ipsa_periodo(ix, date(2026, 1, 1), date(2026, 7, 31)) is None
