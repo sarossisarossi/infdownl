@@ -21,10 +21,14 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
   final; 38 ratios de dividendos en acciones/divisiones guardados al revés en `corporate_actions_review` (la pantalla
   usa el de las carteras y lo avisa; corregirlos en la base requiere decisión del usuario).
 - Hecho: pestaña **EODHD › Monedas e índices** (tipos de cambio, DXY, IPSA/IGPA; 2026-12-09).
+- Hecho: sección **Monedas e índices** con pestañas EODHD (descarga) y Visualización (gráfico diario con inicio y fin; 2026-12-11).
 - [a revisar] Estadísticas de Postgres: `eodhd.eod_price` (157 M filas), `symbol` y `eod_download` nunca tenían
   ANALYZE (el planificador creía 1 fila por ticker y las consultas con cruce tardaban minutos). Se corrió ANALYZE a
   mano el 2026-12-09; revisar por qué autovacuum/autoanalyze no las procesa.
 - Hecho: **Análisis › Monto transado por sector** (SN y US; 2026-12-10).
+- Hecho: **Análisis › Señal semanal por sector** (2026-12-11).
+- Idea: probar la señal semanal también con el monto en dinero (z del monto del sector vs su historia) además de la
+  participación, y en EE.UU. contrastar el retorno reconstruido con los índices sectoriales S&P (INDX).
 - [a revisar] Monto transado US: cobertura histórica (17.494 de ~51 mil acciones con precios; faltan muchas
   deslistadas) y casos de volumen inflado no detectados (BBD 2002-04). OTC/PINK quedan excluidos por basura.
 - [a revisar] Jobs huérfanos: si uvicorn se recarga (--reload) con un job corriendo, el job queda "running" para

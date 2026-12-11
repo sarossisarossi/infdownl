@@ -61,7 +61,8 @@ archivo; no se sigue modificando).
   huella del parquet y de los eventos de la base, se rearman al consolidar o al consultar si cambiaron), endpoints
   `/api/afp/rentabilidad?fondo=&mes=`, `/api/afp/rentabilidad/serie?fondo=`, `/api/afp/rentabilidad/export`.
   Gráfico de líneas compartido en `web/src/components/AfpLinesChart.tsx`.
-- Pestaña EODHD › Monedas e índices: `app/ingest/eodhd_mercado.py` (series fijas, calculadas BRLCLP/MXNCLP),
+- Sección Monedas e índices (pestañas EODHD = descarga y Visualización = `MercadoVerPage`, endpoint
+  `/api/eodhd/mercado/diaria`): `app/ingest/eodhd_mercado.py` (series fijas, calculadas BRLCLP/MXNCLP),
   endpoints `/api/eodhd/mercado`, `/mercado/descargar`, `/mercado/serie`, `/mercado/export`. El job `eodhd_eod`
   acepta `items` ([[bolsa, código], …]) para bajar de varias bolsas. `INDX` registrada como bolsa virtual
   (`VIRTUAL_EXCHANGES` en `app/ingest/eodhd.py`). Tests en `app/tests/test_eodhd_mercado.py`.
@@ -69,5 +70,10 @@ archivo; no se sigue modificando).
   deshace el ajuste de splits del volumen, días atípicos aparte), API `app/api/analisis.py` (`/api/analisis/monto/…`),
   job `analisis_monto` (migración `c3f6a9d2e5b8`), salida `data/analisis/monto_transado_{BOLSA}.parquet`
   (setting `analysis_dir`). Tests en `app/tests/test_analisis_monto.py`.
+- Análisis › Señal semanal por sector: el SQL del monto agrega también por semana (GROUPING SETS mes/semana, con
+  último adjusted_close), `app/analisis/senal_semanal.py` (agregado semana × sector × mercado con retornos
+  ponderados por el monto de la semana anterior, z sin mirar el futuro, persistencia con intervalo de Wilson,
+  estimación vs prueba), salida `monto_semanal_{BOLSA}.parquet` y `monto_semanal_top_{BOLSA}.parquet`;
+  API `/api/analisis/semanal/…`. VERSION del cálculo = 4. Tests en `app/tests/test_senal_semanal.py`.
 - Para volver a `fundamental`: `git switch fundamental`; los valores `afp_consolidate` y `afp_agregada` del enum de
   jobs quedan (no molestan).

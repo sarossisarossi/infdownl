@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from bisect import bisect_right
 from datetime import date, timedelta
 
@@ -223,7 +224,31 @@ def monthly(db: Session, keys: list[str], desde: date | None = None) -> dict:
     return {"meses": meses, "series": {k: [per[k].get(m) for m in meses] for k in keys}}
 
 
-def csv_export(db: Session, keys: list[str], desde: date | None, freq: str, sep: str = ";") -> str:
+def daily(db: Session, key: str, desde: date | None = None, hasta: date | None = None) -> dict:
+    """Cierres diarios de una serie entre desde y hasta (ambos incluidos), con estadísticas del tramo."""
+    pts = [(d, v) for d, v in series_data(db, [key], desde)[key] if hasta is None or d <= hasta]
+    out = {"key": key, "fechas": [d.isoformat() for d, _ in pts], "valores": [v for _, v in pts]}
+    if pts:
+        vals = [v for _, v in pts]
+        imax = max(range(len(vals)), key=vals.__getitem__)
+        imin = min(range(len(vals)), key=vals.__getitem__)
+        rets = [math.log(b / a) for a, b in zip(vals, vals[1:]) if a > 0 and b > 0]
+        vol = None
+        if len(rets) > 20:
+            m = sum(rets) / len(rets)
+            vol = math.sqrt(sum((r - m) ** 2 for r in rets) / (len(rets) - 1) * 252) * 100
+        years = (pts[-1][0] - pts[0][0]).days / 365.25
+        out["stats"] = {
+            "inicio": pts[0][0].isoformat(), "valor_inicio": vals[0], "fin": pts[-1][0].isoformat(), "valor_fin": vals[-1],
+            "variacion": (vals[-1] / vals[0] - 1) * 100 if vals[0] else None,
+            "anual": ((vals[-1] / vals[0]) ** (1 / years) - 1) * 100 if vals[0] > 0 and vals[-1] > 0 and years >= 1 else None,
+            "max": vals[imax], "fecha_max": pts[imax][0].isoformat(), "min": vals[imin], "fecha_min": pts[imin][0].isoformat(),
+            "vol_anual": vol, "n": len(pts)}
+    return out
+
+
+def csv_export(db: Session, keys: list[str], desde: date | None, freq: str, sep: str = ";",
+               hasta: date | None = None) -> str:
     """CSV ancho: fecha + una columna por serie (diario o fin de mes). Coma decimal si sep=';'."""
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=sep)
@@ -233,9 +258,13 @@ def csv_export(db: Session, keys: list[str], desde: date | None, freq: str, sep:
     if freq == "mensual":
         m = monthly(db, keys, desde)
         for i, mes in enumerate(m["meses"]):
+            if hasta and mes > hasta.isoformat()[:7]:
+                break
             w.writerow([mes, *[fmt(m["series"][k][i]) for k in keys]])
     else:
         data = {k: dict(pts) for k, pts in series_data(db, keys, desde).items()}
         for d in sorted({d for v in data.values() for d in v}):
+            if hasta and d > hasta:
+                break
             w.writerow([d.isoformat(), *[fmt(data[k].get(d)) for k in keys]])
     return buf.getvalue()

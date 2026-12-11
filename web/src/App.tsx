@@ -15,6 +15,8 @@ import { EodhdBulkPage } from './pages/EodhdBulkPage'
 import { EodhdFundPage } from './pages/EodhdFundPage'
 import { EodhdMercadoPage } from './pages/EodhdMercadoPage'
 import { AnalisisMontoPage } from './pages/AnalisisMontoPage'
+import { AnalisisSemanalPage } from './pages/AnalisisSemanalPage'
+import { MercadoVerPage } from './pages/MercadoVerPage'
 import { EodhdFundDownloadPage } from './pages/EodhdFundDownloadPage'
 import { InvestmentEvolutionPage } from './pages/InvestmentEvolutionPage'
 import { ManualEntryPage } from './pages/ManualEntryPage'
@@ -30,7 +32,7 @@ import { SafpPage } from './pages/SafpPage'
 import { RunPage } from './pages/RunPage'
 import { StockPage } from './pages/StockPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'analisis_monto'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'analisis_monto' | 'analisis_semanal' | 'mercado_ver'
 
 // Cinco filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD; carteras AFP; análisis.
 const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
@@ -69,7 +71,13 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'eodhd_bulk', label: 'Descarga bulk (por día)' },
       { id: 'eodhd_fund_descarga', label: 'Descarga fundamentales' },
       { id: 'eodhd_fund', label: 'Ver fundamentales' },
-      { id: 'eodhd_mercado', label: 'Monedas e índices' },
+    ],
+  },
+  {
+    title: 'Monedas e índices',
+    tabs: [
+      { id: 'eodhd_mercado', label: 'EODHD' },
+      { id: 'mercado_ver', label: 'Visualización' },
     ],
   },
   {
@@ -87,6 +95,7 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
     title: 'Análisis',
     tabs: [
       { id: 'analisis_monto', label: 'Monto transado por sector' },
+      { id: 'analisis_semanal', label: 'Señal semanal por sector' },
     ],
   },
 ]
@@ -138,8 +147,10 @@ function App() {
       {tab === 'eodhd_bulk' && <EodhdBulkPage />}
       {tab === 'eodhd_fund_descarga' && <EodhdFundDownloadPage />}
       {tab === 'eodhd_fund' && <EodhdFundPage />}
-      {tab === 'eodhd_mercado' && <EodhdMercadoPage />}
+      {tab === 'eodhd_mercado' && <EodhdMercadoPage onVer={(k) => { localStorage.setItem('mdhub.mercado.ver', k); setTab('mercado_ver') }} />}
+      {tab === 'mercado_ver' && <MercadoVerPage />}
       {tab === 'analisis_monto' && <AnalisisMontoPage />}
+      {tab === 'analisis_semanal' && <AnalisisSemanalPage />}
       {tab === 'documents' && <DocumentsPage />}
       {tab === 'jobs' && <JobsPage />}
       {tab === 'afp_consolidar' && <AfpConsolidatePage />}

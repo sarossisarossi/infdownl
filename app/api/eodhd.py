@@ -567,9 +567,20 @@ def mercado_serie(keys: str, desde: date | None = None, db: Session = Depends(ge
     return mk.monthly(db, _mercado_keys(keys), desde)
 
 
+@router.get("/eodhd/mercado/diaria")
+def mercado_diaria(key: str, desde: date | None = None, hasta: date | None = None, db: Session = Depends(get_db)):
+    """Cierres diarios de una serie entre desde y hasta, con estadísticas del tramo (pestaña Visualización)."""
+    from app.ingest import eodhd_mercado as mk
+
+    ks = _mercado_keys(key)
+    if len(ks) != 1:
+        raise HTTPException(status_code=400, detail="elija una serie")
+    return mk.daily(db, ks[0], desde, hasta)
+
+
 @router.get("/eodhd/mercado/export")
 def mercado_export(keys: str, desde: date | None = None, freq: str = Query("diaria", pattern="^(diaria|mensual)$"),
-                   sep: str = Query(";", pattern="^[;,]$"), db: Session = Depends(get_db)):
+                   sep: str = Query(";", pattern="^[;,]$"), hasta: date | None = None, db: Session = Depends(get_db)):
     from fastapi.responses import Response
 
     from app.ingest import eodhd_mercado as mk
@@ -577,7 +588,7 @@ def mercado_export(keys: str, desde: date | None = None, freq: str = Query("diar
     ks = _mercado_keys(keys)
     if not ks:
         raise HTTPException(status_code=400, detail="elija al menos una serie")
-    body = mk.csv_export(db, ks, desde, "mensual" if freq == "mensual" else "diaria", sep)
+    body = mk.csv_export(db, ks, desde, "mensual" if freq == "mensual" else "diaria", sep, hasta)
     name = f"monedas_indices_{freq}.csv"
     return Response("\ufeff" + body, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})

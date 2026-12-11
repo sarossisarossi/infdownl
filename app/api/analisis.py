@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.analisis import monto_transado as mt
+from app.analisis import senal_semanal as ss
 from app.db import get_db
 from app.jobs.runner import submit_job
 from app.models import EodhdExchange, Job, JobStatus, JobType
@@ -89,3 +90,26 @@ def monto_cancel(job_id: str, db: Session = Depends(get_db)):
     job.status = JobStatus.cancelled
     db.commit()
     return {"ok": True}
+
+
+# ── Señal semanal por sector (app/analisis/senal_semanal.py; sale del mismo cálculo) ──
+
+@router.get("/analisis/semanal/{exchange}/senal")
+def semanal_senal(exchange: str, bolsas: str | None = None, limpio: bool = True, desde: str | None = None,
+                  corte: str | None = None, ventana: int = Query(52, ge=13, le=260),
+                  umbral: float = Query(1.0, gt=0, le=4), ver: int = Query(104, ge=13, le=2000)):
+    return _or_404(ss.senal, exchange, _bolsas(bolsas), limpio, desde, corte, ventana, umbral, ver)
+
+
+@router.get("/analisis/semanal/{exchange}/top")
+def semanal_top(exchange: str, semana: str, sector: str | None = None, bolsas: str | None = None,
+                limpio: bool = True):
+    return _or_404(ss.top, exchange, _bolsas(bolsas), semana, sector, limpio)
+
+
+@router.get("/analisis/semanal/{exchange}/export")
+def semanal_export(exchange: str, bolsas: str | None = None, limpio: bool = True, desde: str | None = None,
+                   ventana: int = Query(52, ge=13, le=260), sep: str = Query(";", pattern="^[;,]$")):
+    body = _or_404(ss.csv_export, exchange, _bolsas(bolsas), limpio, desde, ventana, sep)
+    return Response("\ufeff" + body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="senal_semanal_{exchange}.csv"'})

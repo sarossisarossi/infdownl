@@ -49,7 +49,7 @@ def _stock(db, code, days, kind="Common Stock", sub="ZZ"):
 
 
 def _months(db, code):
-    return {r[1]: (r[2], r[3]) for r in db.execute(mt._SQL, {"ex": EX, "codes": [code]})}
+    return {r.mes: (r.monto, r.dias) for r in db.execute(mt._SQL, {"ex": EX, "codes": [code]}) if r.semana is None}
 
 
 D = date(2020, 8, 27)
@@ -85,8 +85,8 @@ def test_atypical_day_kept_apart(db):
     days = [(date(2021, 1, 1) + timedelta(days=i), 10.0, 10.0, 100.0) for i in range(30)]
     days[15] = (days[15][0], 10.0, 10.0, 100.0 * 1000)  # un día con 1.000 veces el volumen normal
     _stock(db, "ATI", days)
-    r = {x[1]: x for x in db.execute(mt._SQL, {"ex": EX, "codes": ["ATI"]})}
-    _, _, monto, dias, max_dia, limpio, n_at = r["2021-01"]
+    r = {x.mes: x for x in db.execute(mt._SQL, {"ex": EX, "codes": ["ATI"]}) if x.semana is None}
+    _, _, _, monto, dias, max_dia, limpio, n_at, _, _ = r["2021-01"]
     assert (dias, n_at) == (30, 1) and max_dia == pytest.approx(1_000_000)
     assert monto == pytest.approx(1_000_000 + 29 * 1000) and limpio == pytest.approx(29 * 1000)
 

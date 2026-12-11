@@ -33,6 +33,7 @@ import pyarrow.parquet as pq
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.analisis import senal_semanal as ss
 from app.config import get_settings
 
 SECTOR_ES = {
@@ -54,35 +55,38 @@ SECTOR_TO_GICS = {
 US_PRINCIPALES = ("NYSE", "NASDAQ", "NYSE MKT", "AMEX", "BATS", "NYSE ARCA", "TXSE")
 
 BATCH = 500
-VERSION = 3  # subirla si cambia el cálculo: los archivos viejos se marcan como desactualizados
+VERSION = 4  # subirla si cambia el cálculo: los archivos viejos se marcan como desactualizados
 
 _SQL = text("""
-SELECT c.code, x.mes, x.monto, x.dias, x.max_dia, x.monto_limpio, x.n_atipicos
+SELECT c.code, x.mes, x.semana, x.monto, x.dias, x.max_dia, x.monto_limpio, x.n_atipicos, x.adj_last, x.ult
 FROM unnest(CAST(:codes AS text[])) AS c(code)
 CROSS JOIN LATERAL (
-  SELECT mes, sum(m) AS monto, count(*) AS dias, max(m) AS max_dia,
-         coalesce(sum(m) FILTER (WHERE NOT atipico), 0) AS monto_limpio, count(*) FILTER (WHERE atipico) AS n_atipicos
+  -- una sola pasada por los precios: filas por mes (semana nula) y por semana de lunes a viernes (mes nulo)
+  SELECT mes, to_char(semana, 'YYYY-MM-DD') AS semana, sum(m) AS monto, count(*) AS dias, max(m) AS max_dia,
+         coalesce(sum(m) FILTER (WHERE NOT atipico), 0) AS monto_limpio, count(*) FILTER (WHERE atipico) AS n_atipicos,
+         (array_agg(adj ORDER BY date DESC))[1] AS adj_last, max(date) AS ult
   FROM (
     -- día atípico: más de 100 veces la media geométrica del monto de los 20 días antes y 20 después (sin él);
     -- puede ser un dato malo o una operación puntual real (OPA, salida a bolsa): se guardan ambos montos
-    SELECT mes, m, coalesce(ln(m) - (sum(ln(m)) OVER nb - ln(m)) / nullif(count(*) OVER nb - 1, 0) > 4.6051702, false)
+    SELECT date, mes, date_trunc('week', date)::date AS semana, adj, m,
+           coalesce(ln(m) - (sum(ln(m)) OVER nb - ln(m)) / nullif(count(*) OVER nb - 1, 0) > 4.6051702, false)
            AS atipico
     FROM (
-    SELECT date, to_char(date, 'YYYY-MM') AS mes,
+    SELECT date, to_char(date, 'YYYY-MM') AS mes, adj,
            -- factor de los splits posteriores = total de saltos - acumulado hasta hoy (lineal; un marco
            -- "1 FOLLOWING .. UNBOUNDED FOLLOWING" es cuadrático en Postgres)
            px * volume / exp(sum(sv) OVER () - sum(sv) OVER (ORDER BY date ROWS UNBOUNDED PRECEDING)) AS m
     FROM (
-      SELECT date, volume, px,
+      SELECT date, volume, px, adj,
              -- el split se deshace en el volumen solo si el volumen venía ajustado: si venía bruto, el volumen
              -- medio salta ese mismo día en la proporción del split (dv ≈ sj); si venía ajustado, sigue (dv ≈ 0)
              CASE WHEN sj <> 0 AND abs(dv - sj) >= abs(dv) THEN sj ELSE 0 END AS sv
       FROM (
-        SELECT date, volume, px, sj,
+        SELECT date, volume, px, sj, adj,
                avg(ln(volume)) OVER (ORDER BY date ROWS BETWEEN CURRENT ROW AND 19 FOLLOWING)
                - avg(ln(volume)) OVER (ORDER BY date ROWS BETWEEN 20 PRECEDING AND 1 PRECEDING) AS dv
         FROM (
-          SELECT date, volume, (open + high + low + close) / 4.0 AS px,
+          SELECT date, volume, (open + high + low + close) / 4.0 AS px, adjusted_close AS adj,
                  CASE WHEN abs(lj) >= 0.6418539 THEN lj                                   -- ×1,9 o más
                       WHEN abs(lj) >= 0.1823 AND (abs(abs(lj) - 0.1823216) < 0.002      -- 6:5
                                                OR abs(abs(lj) - 0.2231436) < 0.002      -- 5:4
@@ -91,7 +95,7 @@ CROSS JOIN LATERAL (
                                                OR abs(abs(lj) - 0.5108256) < 0.002)     -- 5:3
                       THEN lj ELSE 0 END AS sj                                          -- primer día: 0
           FROM (
-            SELECT date, volume, open, high, low, close,
+            SELECT date, volume, open, high, low, close, adjusted_close,
                    ln(adjusted_close / close) - lag(ln(adjusted_close / close)) OVER (ORDER BY date) AS lj
             FROM eodhd.eod_price
             WHERE exchange_code = :ex AND code = c.code AND close > 0 AND adjusted_close > 0
@@ -104,7 +108,7 @@ CROSS JOIN LATERAL (
     ) w
     ) d0
     WINDOW nb AS (ORDER BY date ROWS BETWEEN 20 PRECEDING AND 20 FOLLOWING)
-  ) d GROUP BY mes
+  ) d GROUP BY GROUPING SETS ((mes), (semana))
 ) x
 """)
 
@@ -156,7 +160,7 @@ def exchanges(db: Session) -> list[dict]:
         st = file_status(ex)
         st["stale"] = bool(st["built"] and (st.get("version") != VERSION
                                             or (ok_at and st.get("source") != ok_at.isoformat())))
-        out.append({"code": ex, "name": name, "currency": cur, "n_codes": n, **st})
+        out.append({"code": ex, "name": name, "currency": cur, "n_codes": n, **st, "semanal": ss.built(ex)})
     return out
 
 
@@ -181,7 +185,12 @@ def build(db_factory: Callable[[], Session], exchange: str, log: Callable[[str],
     if not codes:
         raise ValueError(f"{exchange}: no hay acciones (Common Stock) con precios descargados")
     log(f"{exchange}: {len(codes)} acciones con precios; se calcula por lotes de {BATCH}")
-    cols: dict[str, list] = {f.name: [] for f in SCHEMA}
+    # todo se va juntando lote a lote (tablas arrow por lote y agregados semanales ya reducidos), para no tener
+    # millones de objetos Python en memoria al final (US: 2,7 millones de filas acción-mes)
+    month_tabs: list[pa.Table] = []
+    n_month = 0
+    sem_acc: pd.DataFrame | None = None
+    top_acc: pd.DataFrame | None = None
     t0 = datetime.now(timezone.utc)
     for i in range(0, len(codes), BATCH):
         if cancelled():
@@ -192,29 +201,45 @@ def build(db_factory: Callable[[], Session], exchange: str, log: Callable[[str],
             rows = db.execute(_SQL, {"ex": exchange, "codes": batch}).all()
         finally:
             db.close()
-        for code, mes, monto, dias, max_dia, limpio, n_at in rows:
+        semanales = [r for r in rows if r.semana is not None]
+        if semanales:
+            agg, tp = ss.aggregate_batch(semanales, meta)
+            sem_acc, top_acc = ss.merge(sem_acc, top_acc, agg, tp)
+        del semanales
+        cols: dict[str, list] = {f.name: [] for f in SCHEMA}
+        for code, mes, semana, monto, dias, max_dia, limpio, n_at, _adj, _ult in rows:
+            if semana is not None:
+                continue
             sec, bolsa, nombre = meta.get(code, (SIN_SECTOR, None, None))
             for k, v in (("code", code), ("mes", mes), ("monto", float(monto)), ("dias", int(dias)),
                          ("max_dia", float(max_dia)), ("monto_limpio", float(limpio)), ("n_atipicos", int(n_at)),
                          ("sector", sec), ("bolsa", bolsa), ("nombre", nombre)):
                 cols[k].append(v)
+        del rows
+        month_tabs.append(pa.table(cols, schema=SCHEMA))
+        n_month += month_tabs[-1].num_rows
+        del cols
         done = min(i + BATCH, len(codes))
         if progress:
             progress(done, len(codes))
         if done % (BATCH * 10) == 0 or done == len(codes):
-            log(f"{done}/{len(codes)} acciones ({len(cols['code'])} filas acción-mes)")
-    table = pa.table(cols, schema=SCHEMA)
+            log(f"{done}/{len(codes)} acciones ({n_month} filas acción-mes)")
+    table = pa.concat_tables(month_tabs)
+    del month_tabs
     table = table.sort_by([("mes", "ascending"), ("code", "ascending")])
     stamp = {"built_at": t0.isoformat(), "source": stamp_src, "version": VERSION, "n_codes": len(codes),
              "n_rows": table.num_rows}
     table = table.replace_schema_metadata({b"mdhub_stamp": json.dumps(stamp).encode()})
     p = path(exchange)
     p.parent.mkdir(parents=True, exist_ok=True)
+    # primero los semanales y al final el mensual (su sello es el que marca el cálculo como hecho)
+    if sem_acc is not None:
+        ss.write(exchange, sem_acc, top_acc, stamp)
     tmp = p.with_suffix(".tmp")
     pq.write_table(table, tmp)
     tmp.replace(p)  # el archivo anterior se reemplaza entero solo si el cálculo terminó
     _cache.pop(exchange, None)
-    log(f"listo: {table.num_rows} filas acción-mes en {p.name}")
+    log(f"listo: {table.num_rows} filas acción-mes en {p.name}; semanal en {ss.path(exchange).name}")
     return stamp
 
 

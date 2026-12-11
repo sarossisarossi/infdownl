@@ -94,3 +94,19 @@ def test_api_validates_keys_and_route_not_shadowed():
     assert r.status_code == 400 and "FOREX o INDX" in r.json()["detail"]
     r = c.post("/api/eodhd/mercado/descargar", json={"keys": ["FOREX:NOEXISTE123"]})
     assert r.status_code == 400 and "no están en las listas" in r.json()["detail"]
+
+
+def test_daily_range_and_stats(db):
+    pts = [(date(2024, 1, 1) + timedelta(days=i), 100.0 + i) for i in range(400)]
+    pts[100] = (pts[100][0], 50.0)  # mínimo
+    _put(db, "D", pts)
+    d = mk.daily(db, f"{EX}:D", date(2024, 2, 1), date(2024, 12, 31))
+    assert d["fechas"][0] == "2024-02-01" and d["fechas"][-1] == "2024-12-31"
+    st = d["stats"]
+    assert st["valor_inicio"] == 131.0 and st["valor_fin"] == 465.0
+    assert st["variacion"] == pytest.approx((465 / 131 - 1) * 100)
+    assert (st["min"], st["fecha_min"]) == (50.0, "2024-04-10") and st["fecha_max"] == "2024-12-31"
+    assert st["anual"] is None and st["vol_anual"] > 0  # menos de un año: sin anualizar
+    assert "stats" not in mk.daily(db, f"{EX}:D", date(2030, 1, 1))
+    csv_txt = mk.csv_export(db, [f"{EX}:D"], date(2024, 1, 1), "diaria", ";", date(2024, 1, 3))
+    assert csv_txt.splitlines()[1:] == ["2024-01-01;100,000000", "2024-01-02;101,000000", "2024-01-03;102,000000"]

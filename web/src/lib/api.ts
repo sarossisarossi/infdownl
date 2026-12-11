@@ -823,15 +823,22 @@ export interface MercadoRow {
   last: number | null; var_1d: number | null; var_1m: number | null; var_ytd: number | null; var_12m: number | null
 }
 
-export function mercadoExportUrl(keys: string[], freq: 'diaria' | 'mensual', desde?: string, sep = ';'): string {
+export function mercadoExportUrl(keys: string[], freq: 'diaria' | 'mensual', desde?: string, sep = ';', hasta?: string): string {
   const q = new URLSearchParams({ keys: keys.join(','), freq, sep })
   if (desde) q.set('desde', desde)
+  if (hasta) q.set('hasta', hasta)
   return `/api/eodhd/mercado/export?${q}`
+}
+
+export interface MercadoDiaria {
+  key: string; fechas: string[]; valores: number[]
+  stats?: { inicio: string; valor_inicio: number; fin: string; valor_fin: number; variacion: number | null
+    anual: number | null; max: number; fecha_max: string; min: number; fecha_min: string; vol_anual: number | null; n: number }
 }
 
 export interface MontoExchange {
   code: string; name: string | null; currency: string | null; n_codes: number; built: boolean; stale: boolean
-  built_at?: string; n_rows?: number; source?: string | null
+  built_at?: string; n_rows?: number; source?: string | null; semanal?: boolean
 }
 export interface MontoSub { bolsa: string; n_codes: number; share: number; principal: boolean }
 export interface MontoResumen {
@@ -852,6 +859,41 @@ const montoQs = (q: MontoQ & Record<string, string | string[] | undefined>) => {
 }
 export function montoExportUrl(ex: string, q: MontoQ & { tabla: 'sector' | 'accion' }): string {
   return `/api/analisis/monto/${encodeURIComponent(ex)}/export?${montoQs({ ...q, sep: ';' })}`
+}
+
+/** Señal semanal por sector (app/analisis/senal_semanal.py). */
+export interface SemStat {
+  n: number; k: number; p: number | null; lo: number | null; hi: number | null; p_lado: number | null
+  base: number | null; n_ret: number; ret: number | null; hit: number | null; t: number | null; ret_base: number | null
+}
+export type SemDir = 'alto' | 'bajo'
+export interface SemActual {
+  sector: string; share: number | null; normal: number | null; sd: number | null; z: number | null; dir: SemDir | null
+  racha: number; n_acc: number; ret: number | null; exceso: number | null; z_parcial: number | null
+  poco_peso?: boolean; peso?: number | null
+  share_parcial: number | null; bucket?: string; p_sector?: SemStat; p_bucket?: SemStat; p_racha?: SemStat
+}
+export interface SemRetStats { n_ret: number; ret: number | null; hit: number | null; t: number | null }
+export interface SemBucket extends SemRetStats { bucket: string; n: number; p_alto: number | null; p_bajo: number | null; z_sig: number | null }
+export interface SemRacha extends SemRetStats { dir: SemDir; racha: number; n: number; p: number | null; lo: number | null; hi: number | null }
+type SemTrio = { est: SemStat; prueba: SemStat; todo: SemStat }
+export interface SemSenal {
+  desde: string; desde_sugerido: string; min_peso?: number; poco_peso?: string[]; corte: string; ventana: number; umbral: number; ultima: string | null
+  parcial: string | null; parcial_ult: string | null; primera: string; n_semanas: { est: number; prueba: number }
+  sectores: string[]; actual: SemActual[]
+  persistencia: { sector: string; alto: SemTrio; bajo: SemTrio }[]
+  buckets: { est: SemBucket[]; prueba: SemBucket[] }; rachas: { est: SemRacha[]; prueba: SemRacha[] }
+  vista: { semanas: string[]; z: Record<string, (number | null)[]>; share: Record<string, (number | null)[]>
+    normal: Record<string, (number | null)[]>; exceso: Record<string, (number | null)[]>; mercado: (number | null)[] }
+}
+export interface SemTop {
+  semana: string; sector: string | null; total: number; total_sector: number; n_codes: number
+  rows: { code: string; nombre: string | null; sector: string; bolsa: string; monto: number; monto_total: number
+    n_atipicos: number; dias: number; ret: number | null; share_sector: number | null; share_total: number | null }[]
+}
+export type SemQ = { bolsas?: string[]; limpio?: string; desde?: string; corte?: string; ventana?: string; umbral?: string; ver?: string }
+export function semanalExportUrl(ex: string, q: SemQ): string {
+  return `/api/analisis/semanal/${encodeURIComponent(ex)}/export?${montoQs({ bolsas: q.bolsas, limpio: q.limpio, desde: q.desde, ventana: q.ventana, sep: ';' })}`
 }
 
 export function afpRentabilidadExportUrl(tabla: 'resumen' | 'detalle', fondo?: string, sep = ';'): string {
@@ -1012,6 +1054,12 @@ export const api = {
   montoCancel(jobId: string) {
     return request<{ ok: boolean }>(`/analisis/monto/jobs/${jobId}/cancel`, { method: 'POST' })
   },
+  semanalSenal(ex: string, q: SemQ) {
+    return request<SemSenal>(`/analisis/semanal/${encodeURIComponent(ex)}/senal?${montoQs(q)}`)
+  },
+  semanalTop(ex: string, semana: string, sector: string | null, bolsas?: string[], limpio?: string) {
+    return request<SemTop>(`/analisis/semanal/${encodeURIComponent(ex)}/top?${montoQs({ semana, sector: sector ?? undefined, bolsas, limpio })}`)
+  },
   montoCurrentJob() {
     return request<{ job_id: string | null }>('/analisis/monto/current-job')
   },
@@ -1026,6 +1074,12 @@ export const api = {
     const q = new URLSearchParams({ keys: keys.join(',') })
     if (desde) q.set('desde', desde)
     return request<{ meses: string[]; series: Record<string, (number | null)[]> }>(`/eodhd/mercado/serie?${q}`)
+  },
+  mercadoDiaria(key: string, desde?: string, hasta?: string) {
+    const q = new URLSearchParams({ key })
+    if (desde) q.set('desde', desde)
+    if (hasta) q.set('hasta', hasta)
+    return request<MercadoDiaria>(`/eodhd/mercado/diaria?${q}`)
   },
   eodhdQuota(quiet = false) {
     return request<EodhdQuota>('/eodhd/quota', undefined, quiet)

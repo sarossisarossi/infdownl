@@ -477,7 +477,13 @@ mezcla USD y CLP) y cada columna de la ficha la muestra; la UPA de algunas chile
 las deslistadas antiguas suelen venir sin estados financieros.
 
 
-## EODHD › Monedas e índices
+## Monedas e índices
+
+Sección propia, con dos pestañas:
+- **EODHD:** descarga de las series.
+- **Visualización:** gráfico de una serie entre dos fechas.
+
+### Monedas e índices › EODHD
 
 Tipos de cambio e índices de EODHD en una sola tabla: último valor, fecha y variación en 1 día, 1 mes, en el año
 y en 12 meses.
@@ -498,9 +504,9 @@ y en 12 meses.
 - **Agregar serie:** cualquier código de `FOREX` o `INDX` (ej. `FOREX:CHFCLP`, `INDX:GSPC`). Se recuerda en este
   navegador; "Quitar" lo saca de la tabla sin borrar precios. Si EODHD › Listas no tiene la lista de `FOREX` o
   `INDX`, hay que actualizarla primero.
-- **Gráfico:** cierre de fin de mes de las series marcadas (hasta 7), en variación acumulada desde la fecha
-  elegida o en nivel.
-- **CSV:** diario o de fin de mes; separador `;` y coma decimal.
+- **Marcar:** sirve para "Actualizar marcadas" y para el CSV de las marcadas.
+- **Ver:** abre esa serie en la pestaña Visualización.
+- **CSV:** historia completa, diaria o de fin de mes; separador `;` y coma decimal.
 
 Ojo:
 - `CLPUSD` viene con 5 decimales (0,00097), muy grueso; mejor usar USD/CLP.
@@ -508,6 +514,24 @@ Ojo:
 - El IPSA es de precio, sin dividendos. Desde sept. 2026, con el cambio de S&P a MSCI, EODHD sigue la serie con
   el mismo código `SPIPSA` y sin salto. EODHD no tiene índices MSCI.
 - `INDX` no aparece en la lista de bolsas de EODHD; mdhub la agrega como bolsa virtual.
+
+### Monedas e índices › Visualización
+
+Gráfico diario de **una** serie de la tabla anterior, incluidas las agregadas a mano y las calculadas.
+
+- **Serie:** se elige en la lista. Las que no están descargadas aparecen deshabilitadas.
+- **Inicio y Fin:** se pueden escribir, o usar los botones de rango rápido (1 mes, 3 meses, 6 meses, año
+  actual, 1, 3, 5 o 10 años, o todo). Los rangos se cuentan hacia atrás desde el último dato de la serie. Fin
+  vacío = hasta el último dato.
+- **Modo:** nivel, o variación en % desde el primer día del tramo (con una línea en 0).
+- **Estadísticas del tramo:**
+  - valor de inicio y de fin, y variación;
+  - variación anualizada, solo si el tramo dura un año o más;
+  - máximo y mínimo, con su fecha;
+  - volatilidad anual: desviación de los retornos diarios × √252;
+  - días con dato.
+- **Al pasar el mouse** se ve la fecha, el valor y la variación desde el inicio.
+- **CSV del tramo:** diario o de fin de mes.
 
 ## Análisis › Monto transado por sector
 
@@ -560,6 +584,72 @@ de costumbre. Cada bolsa por separado, en su moneda y en valores nominales. Hoy 
   sector actual.
 - **Casos no detectados.** Quedan algunos con volumen inflado en todo un mes, por ejemplo BBD (ADR de Bradesco)
   en abril de 2002. Conviene revisar el detalle de las celdas que destaquen.
+
+## Análisis › Señal semanal por sector
+
+Para decidir con horizonte de una semana. Muestra qué sectores tuvieron esta semana una participación en el
+monto transado de la bolsa anormalmente alta o baja, con qué probabilidad histórica eso siguió la semana
+siguiente, y qué retorno tuvo el sector la semana siguiente.
+
+Usa el mismo cálculo que la pestaña anterior: el botón **Calcular / Recalcular** hace las dos cosas a la vez. Si
+una bolsa se calculó antes de que existiera esta pestaña, aparece «falta el cálculo semanal: recalcular».
+
+**Cómo se calcula**
+
+- **Semana.** De lunes a viernes, con la fecha del lunes como nombre. La participación de un sector es su monto
+  de la semana dividido por el de toda la bolsa (o de los mercados marcados), sin días atípicos si está marcada
+  esa casilla.
+- **Puntaje z.** Mide cuántas desviaciones estándar está la participación de esta semana sobre o bajo su
+  promedio de las semanas *anteriores*: 52 por omisión, cambiable en «Ventana». Usa solo semanas anteriores, así
+  que no mira el futuro.
+  - **Alto** = z mayor que el umbral (1 σ por omisión).
+  - **Bajo** = z menor que menos el umbral.
+- **Sectores con poco peso.** No se usan en la señal ni en las estadísticas los sectores cuya participación
+  normal es menor a 1 %. Ahí una sola operación mueve todo y la señal es ruido. Aparecen en gris como
+  «poco peso».
+- **Probabilidad de que siga.** Se calcula sobre las semanas del período en que el sector estuvo alto (o bajo):
+  es la fracción en que la semana siguiente también lo estuvo. Se muestra de tres formas:
+  - con la historia del mismo sector;
+  - con todos los sectores, en semanas de intensidad parecida (mismo rango de z);
+  - con todos los sectores, con las mismas semanas seguidas en ese estado.
+
+  Al lado va «vs»: la probabilidad de estar en ese estado una semana cualquiera. La señal aporta solo si la
+  primera es claramente mayor. Pase el mouse sobre una probabilidad para ver su intervalo de 95 %. En gris, menos
+  de 20 casos.
+- **Retorno en exceso de la semana siguiente.** Es el retorno del sector menos el del mercado, del cierre del
+  viernes al cierre del viernes siguiente, con dividendos (adjusted_close de EODHD).
+  - Cada acción pesa según su monto de la semana de la señal, que ya se conoce al decidir.
+  - No se usan los saltos semanales de más de ×4 o menos de ÷4, que son datos malos.
+  - El retorno del mercado reconstruido así calza con el IPSA: correlación semanal de 0,96 desde 2000. Rinde unos
+    0,09 puntos porcentuales más por semana porque incluye dividendos.
+- **Estimación y prueba.** Las tablas «¿Se sostiene?» separan:
+  - **Estimación**: desde «Desde» hasta «Prueba desde»;
+  - **Prueba**: desde «Prueba desde» hasta hoy, con los últimos 5 años por omisión.
+
+  Si algo aparece en la estimación y no en la prueba, probablemente fue casualidad.
+- **«Desde» por omisión.** Es la primera semana en que transaban al menos 30 % del máximo de acciones. Antes
+  había pocas y la participación es poco representativa.
+- **Semana en curso.** Si la última semana no llegó al viernes, se considera «en curso». Su z aparece aparte,
+  como referencia, y las probabilidades son para la última semana completa.
+
+**Qué hay en la pestaña**
+
+- **Señal de la semana:** tabla por sector con participación, normal, z, estado, semanas seguidas,
+  probabilidades y exceso histórico.
+- **Mapa de calor del z** de las últimas 1, 2 o 5 años de semanas. Al hacer clic en una celda aparecen las
+  acciones con más monto esa semana, con su retorno semanal.
+- **Persistencia y retorno por sector**, para las semanas altas y para las bajas, en estimación y en prueba.
+- **Todos los sectores juntos**, según la intensidad del z y las semanas seguidas.
+- **CSV del panel semana × sector**: participación, normal, desviación, z y retornos del sector, del mercado y
+  en exceso.
+
+**Cómo leerlo y límites**
+
+- **La t es solo orientativa.** Va al lado de cada retorno medio, en negrita si |t| ≥ 2. No está corregida por
+  la correlación entre sectores de una misma semana ni por la cantidad de sectores y umbrales que se prueban. Con
+  12 sectores × 2 direcciones, alguno sale «significativo» por azar.
+- **Persistencia no es retorno.** Que el sector siga transando más de lo normal no dice si su precio sube o baja.
+- **El sector es el de hoy**, igual que en la pestaña anterior.
 
 ## AFP › CarterasAFP
 

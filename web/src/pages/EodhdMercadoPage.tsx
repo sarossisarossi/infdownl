@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, mercadoExportUrl, type Job, type MercadoRow } from '../lib/api'
 import { StatusBadge } from '../lib/StatusBadge'
-import { AfpLinesChart } from '../components/AfpLinesChart'
 
-// Paleta categórica en orden fijo (la misma de las AFP). Cada serie toma el primer color libre al marcarla y lo
-// conserva mientras siga marcada: desmarcar otra no repinta las demás.
-const PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2']
-const MAX_CHART = PALETTE.length
 const LS_EXTRA = 'mdhub.mercado.extra'
-const LS_SEL = 'mdhub.mercado.sel'
+const LS_SEL = 'mdhub.mercado.marcadas'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const fmtTs = (s: string | null | undefined) => {
@@ -26,21 +21,19 @@ const Var = ({ v }: { v: number | null }) =>
   v === null ? <span className="muted">—</span>
     : <span>{v > 0 ? '▲' : v < 0 ? '▼' : ''} {v.toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%</span>
 const load = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? '') as T } catch { return d } }
-const yearsAgo = (n: number) => { const d = new Date(); return `${d.getFullYear() - n}-${pad(d.getMonth() + 1)}-01` }
 
-export function EodhdMercadoPage() {
+/** Monedas e índices › EODHD: descarga de las series (FOREX / INDX) y su último valor. El gráfico está en la
+ * pestaña Visualización (onVer abre una serie ahí). */
+export function EodhdMercadoPage({ onVer }: { onVer?: (key: string) => void }) {
   const [extra, setExtra] = useState<string[]>(() => load(LS_EXTRA, []))
   const [rows, setRows] = useState<MercadoRow[]>([])
   const [lists, setLists] = useState<Record<string, boolean>>({})
-  const [sel, setSel] = useState<Record<string, number>>(() => load(LS_SEL, { 'FOREX:USDCLP': 0, 'INDX:DXY': 1 }))
+  const [sel, setSel] = useState<string[]>(() => load(LS_SEL, []))
   const [newKey, setNewKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [jobId, setJobId] = useState<string | null>(null)
   const [job, setJob] = useState<Job | null>(null)
-  const [desde, setDesde] = useState(yearsAgo(5))
-  const [modo, setModo] = useState<'var' | 'nivel'>('var')
-  const [chart, setChart] = useState<{ meses: string[]; series: Record<string, (number | null)[]> } | null>(null)
 
   const refresh = useCallback((quiet = false) => {
     api.mercado(extra, quiet).then((r) => { setRows(r.rows); setLists(r.lists); setError(null) })
@@ -72,21 +65,8 @@ export function EodhdMercadoPage() {
     return () => { stop = true; clearTimeout(timer) }
   }, [jobId, refresh])
 
-  const selKeys = useMemo(() => rows.map((r) => r.key).filter((k) => k in sel), [rows, sel])
-  const names = useMemo(() => Object.fromEntries(rows.map((r) => [r.key, r.key.split(':')[1]])), [rows])
-
-  useEffect(() => {
-    if (!selKeys.length) { setChart(null); return }
-    api.mercadoSerie(selKeys, desde || undefined).then(setChart).catch((e) => setError((e as Error).message))
-  }, [selKeys.join(','), desde, job?.status]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggle = (k: string) => setSel((s) => {
-    if (k in s) { const { [k]: _, ...rest } = s; return rest }
-    const used = new Set(Object.values(s))
-    const free = PALETTE.findIndex((_, i) => !used.has(i))
-    if (free < 0) { setMsg(`El gráfico admite hasta ${MAX_CHART} series a la vez.`); return s }
-    return { ...s, [k]: free }
-  })
+  const selKeys = useMemo(() => rows.map((r) => r.key).filter((k) => sel.includes(k)), [rows, sel])
+  const toggle = (k: string) => setSel((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]))
 
   const download = (keys: string[]) => {
     setMsg(null); setError(null)
@@ -102,16 +82,6 @@ export function EodhdMercadoPage() {
     setExtra((e) => [...e, k]); setNewKey(''); setError(null)
   }
 
-  const chartSeries = useMemo(() => {
-    if (!chart) return null
-    if (modo === 'nivel') return chart.series
-    // variación acumulada desde el primer mes con dato de cada serie
-    return Object.fromEntries(Object.entries(chart.series).map(([k, vs]) => {
-      const base = vs.find((v) => v !== null) ?? null
-      return [k, vs.map((v) => (v === null || base === null ? null : (v / base - 1) * 100))]
-    }))
-  }, [chart, modo])
-
   const groups = [...new Set(rows.map((r) => r.group))]
   const pct = job && job.progress_total > 0 ? (100 * job.progress_current) / job.progress_total : 0
   const logTail = job?.log ? job.log.trimEnd().split('\n').slice(-8).join('\n') : ''
@@ -119,7 +89,7 @@ export function EodhdMercadoPage() {
 
   return (
     <div>
-      <h2>EODHD — monedas e índices</h2>
+      <h2>Monedas e índices — descarga EODHD</h2>
       <p className="muted">
         Pares de monedas (bolsa virtual <code>FOREX</code>) e índices (<code>INDX</code>) de EODHD. Los precios se guardan en{' '}
         <code>eodhd.eod_price</code> como cualquier ticker; cada serie cuesta <b>1 llamada</b> y trae la historia completa.
@@ -163,7 +133,7 @@ export function EodhdMercadoPage() {
       <table>
         <thead>
           <tr>
-            <th title="Mostrar en el gráfico">Gráfico</th><th>Código</th><th>Serie</th>
+            <th title="Marcar para actualizar o exportar">Marcar</th><th>Código</th><th>Serie</th>
             <th className="num">Último</th><th>Fecha</th>
             <th className="num">1 día</th><th className="num">1 mes</th><th className="num">Año</th><th className="num">12 meses</th>
             <th>Desde</th><th>Descargada</th><th />
@@ -175,8 +145,7 @@ export function EodhdMercadoPage() {
             ...rows.filter((r) => r.group === g).map((r) => (
               <tr key={r.key}>
                 <td>
-                  <input type="checkbox" checked={r.key in sel} onChange={() => toggle(r.key)} />
-                  {r.key in sel && <span style={{ display: 'inline-block', width: 14, borderTop: `3px solid ${PALETTE[sel[r.key]]}`, marginLeft: 4, verticalAlign: 'middle' }} />}
+                  <input type="checkbox" checked={sel.includes(r.key)} onChange={() => toggle(r.key)} />
                 </td>
                 <td className="nowrap"><code>{r.key}</code></td>
                 <td style={{ minWidth: '18rem' }}>{r.name}{r.delisted && <span className="muted"> (deslistada)</span>}
@@ -191,10 +160,11 @@ export function EodhdMercadoPage() {
                 <td className="nowrap">{r.first_date ?? '—'}</td>
                 <td className="nowrap">{r.ok_at ? fmtTs(r.ok_at) : <span className="muted">nunca</span>}</td>
                 <td className="nowrap">
+                  {onVer && <button disabled={!r.last_date} title="Ver el gráfico en la pestaña Visualización" onClick={() => onVer(r.key)}>Ver</button>}
                   <button disabled={running || !r.in_list} onClick={() => download([r.key])}>Bajar</button>
                   {extra.includes(r.key) && (
                     <button title="Quitar de la tabla (los precios quedan guardados)"
-                      onClick={() => { setExtra((e) => e.filter((k) => k !== r.key)); setSel((s) => { const { [r.key]: _, ...rest } = s; return rest }) }}>
+                      onClick={() => { setExtra((e) => e.filter((k) => k !== r.key)); setSel((s) => s.filter((x) => x !== r.key)) }}>
                       Quitar</button>
                   )}
                 </td>
@@ -204,33 +174,17 @@ export function EodhdMercadoPage() {
         </tbody>
       </table>
 
-      <h3>Gráfico (cierre de fin de mes)</h3>
-      <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.5rem' }}>
-        <label><input type="radio" checked={modo === 'var'} onChange={() => setModo('var')} /> Variación acumulada (%)</label>
-        <label><input type="radio" checked={modo === 'nivel'} onChange={() => setModo('nivel')} /> Nivel</label>
-        <label>Desde <input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} /></label>
-        {[1, 5, 10, 20].map((n) => <button key={n} onClick={() => setDesde(yearsAgo(n))}>{n} años</button>)}
-        <button onClick={() => setDesde('')}>Todo</button>
-      </div>
-      {modo === 'nivel' && selKeys.length > 1 && (
-        <p className="muted">En nivel, series de escalas muy distintas (p. ej. USD/CLP y EUR/USD) no se leen bien juntas: use la variación acumulada.</p>
-      )}
-      {!selKeys.length && <p className="muted">Marque series en la columna «Gráfico».</p>}
-      {chart && chartSeries && chart.meses.length > 0 && (
-        <AfpLinesChart meses={chart.meses} series={chartSeries} decimals={modo === 'var' ? 1 : 2}
-          suffix={modo === 'var' ? '%' : ''} colorOf={(k) => PALETTE[sel[k]] ?? '#9c9c9c'} nameOf={(k) => names[k] ?? k} />
-      )}
-
       <h3>Exportar CSV</h3>
       <p>
         {selKeys.length ? (
           <>
-            Series marcadas ({selKeys.join(', ')}), desde {desde || 'el inicio'}:{' '}
-            <a href={mercadoExportUrl(selKeys, 'diaria', desde || undefined)}>diario</a>{' · '}
-            <a href={mercadoExportUrl(selKeys, 'mensual', desde || undefined)}>fin de mes</a>
+            Series marcadas ({selKeys.join(', ')}):{' '}
+            <a href={mercadoExportUrl(selKeys, 'diaria')}>diario</a>{' · '}
+            <a href={mercadoExportUrl(selKeys, 'mensual')}>fin de mes</a>
           </>
         ) : <span className="muted">Marque series para exportarlas.</span>}
-        {' · '}<a href={mercadoExportUrl(rows.map((r) => r.key), 'diaria', desde || undefined)}>todas, diario</a>
+        {' · '}<a href={mercadoExportUrl(rows.map((r) => r.key), 'diaria')}>todas, diario</a>
+        <span className="muted"> (historia completa; para un tramo, use la pestaña Visualización)</span>
       </p>
     </div>
   )
