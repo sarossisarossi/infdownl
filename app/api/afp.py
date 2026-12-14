@@ -1,6 +1,6 @@
 """Pestañas AFP: Consolidar (estado de los archivos chistAFP* y job de consolidación) y Consultar (filtros sobre
 consolidado_afp.parquet, vista previa y descarga CSV). Solo lectura sobre los archivos de origen."""
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.afp import agregada_query, ranking, rentabilidad, service
+from app.afp import agregada_query, ranking, rentabilidad, rentabilidad_diaria, service
 from app.api.schemas import JobOut
 from app.db import get_db
 from app.jobs.runner import submit_job
@@ -196,22 +196,47 @@ def afp_ranking_activo_export(tabla: str = "resumen", fondo: str | None = None, 
 
 # ------------------------------------------------- Rentabilidad: cartera de acciones a inicio de mes
 @router.get("/rentabilidad")
-def afp_rentabilidad(fondo: str = "A", mes: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return _or_404(rentabilidad.mes_detalle, db, fondo, mes or None)
+def afp_rentabilidad(fondo: str = "A", mes: str | None = None, fuente: str = "safp",
+                     db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _or_404(rentabilidad.mes_detalle, db, fondo, mes or None, fuente)
 
 
 @router.get("/rentabilidad/serie")
-def afp_rentabilidad_serie(fondo: str = "A", db: Session = Depends(get_db)) -> dict[str, Any]:
-    return _or_404(rentabilidad.serie, db, fondo)
+def afp_rentabilidad_serie(fondo: str = "A", fuente: str = "safp", db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _or_404(rentabilidad.serie, db, fondo, fuente)
+
+
+# ------------------------------------------------- Rentabilidad diaria (misma cartera, valorizada cada día)
+@router.get("/rentabilidad/diaria")
+def afp_rentabilidad_diaria(fondo: str = "A", desde: date | None = None, hasta: date | None = None,
+                            fuente: str = "safp", db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _or_404(rentabilidad_diaria.serie, db, fondo, desde, hasta, fuente)
+
+
+@router.get("/rentabilidad/diaria/control")
+def afp_rentabilidad_diaria_control(fondo: str = "A", fuente: str = "safp",
+                                    db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _or_404(rentabilidad_diaria.control, db, fondo, fuente)
+
+
+@router.get("/rentabilidad/diaria/export")
+def afp_rentabilidad_diaria_export(fondo: str | None = None, sep: str = ";", fuente: str = "safp",
+                                   db: Session = Depends(get_db)):
+    if sep not in (";", ",", "\t", "|"):
+        raise HTTPException(400, "separador no válido")
+    gen = _or_404(rentabilidad_diaria.csv_export, db, fondo or None, sep, fuente)
+    name = f"afp_rentabilidad_diaria_{fuente}{'_' + fondo if fondo else ''}.csv"
+    return StreamingResponse(gen, media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/rentabilidad/export")
-def afp_rentabilidad_export(tabla: str = "resumen", fondo: str | None = None, sep: str = ";",
+def afp_rentabilidad_export(tabla: str = "resumen", fondo: str | None = None, sep: str = ";", fuente: str = "safp",
                             db: Session = Depends(get_db)):
     """CSV de la rentabilidad guardada: tabla=resumen (por AFP y mes) o detalle (por acción, con sus eventos)."""
     if sep not in (";", ",", "\t", "|"):
         raise HTTPException(400, "separador no válido")
-    gen = _or_404(rentabilidad.csv_export, db, tabla, fondo or None, sep)
-    name = f"afp_rentabilidad_{tabla}{'_' + fondo if fondo else ''}.csv"
+    gen = _or_404(rentabilidad.csv_export, db, tabla, fondo or None, sep, fuente)
+    name = f"afp_rentabilidad_{fuente}_{tabla}{'_' + fondo if fondo else ''}.csv"
     return StreamingResponse(gen, media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})

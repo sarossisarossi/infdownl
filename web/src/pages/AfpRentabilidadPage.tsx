@@ -1,6 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { AfpLinesChart, afpColor } from '../components/AfpLinesChart'
-import { afpRentabilidadExportUrl, api, type AfpRent, type AfpRentPanel, type AfpRentRow, type AfpRentSerie } from '../lib/api'
+import {
+  afpRentabilidadExportUrl, api, FUENTE_COD_LABEL, FUENTE_TITULO, type AfpRent, type AfpRentPanel, type AfpRentRow,
+  type AfpRentSerie, type FuenteCod, type FuentePrecio,
+} from '../lib/api'
 import { afpName, fmtMM, mesLargo } from '../lib/afpRanking'
 import { drawRentFrame, escalaRetorno, grabarVideo, ordenFijoRent, rentCanvasSize, type RentChart } from '../lib/afpRentVideo'
 
@@ -37,6 +40,10 @@ const GRID = '1.7em 6.6em 3.9em 7.6em 5.4em 5.4em 4.4em 5em'
 // IPSA en el gráfico: tinta neutra oscura, sólida (las AFP usan la paleta categórica; el total, punteado)
 const IPSA_COLOR = '#5f5f5f'
 const IPSA = 'ipsa'
+// fuente del precio final (solo precios de cierre): marca corta junto a la acción cuando no es el boletín del día
+const FUENTE_MARCA: Record<string, string> = { eodhd: 'E', boletin_pegado: 'A', safp: 'S', cartera: 'C' }
+const fuentesTexto = (f: Record<FuenteCod, number | null>) => (Object.keys(FUENTE_COD_LABEL) as FuenteCod[])
+  .filter((k) => (f[k] ?? 0) >= 0.0005).map((k) => `${FUENTE_COD_LABEL[k]} ${num((f[k] ?? 0) * 100, 1)}%`).join(' · ')
 const pp = (v: number) => `${v > 0 ? '+' : ''}${(v * 100).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} pp`
 
 function Panel({ p, orden, n, hover, setHover, ipsa }: {
@@ -67,6 +74,11 @@ function Panel({ p, orden, n, hover, setHover, ipsa }: {
       <div className="muted" style={{ fontSize: '0.75rem' }}>
         Dividendos {fmtMM(p.dividendos)} MM$ · otros eventos {fmtMM(p.eventos)} MM$
       </div>
+      {p.fuentes && (
+        <div className="muted" style={{ fontSize: '0.72rem' }} title="Fracción del valor final según de dónde salió el precio final">
+          Precio final: {fuentesTexto(p.fuentes)}
+        </div>
+      )}
       <div style={{ fontSize: '0.75rem', minHeight: '1.1em', marginBottom: '0.3rem', color: sinPrecio.length ? '#b35c00' : undefined }}
         title={sinPrecio.map((r) => r.nemo).join(', ')}>
         {sinPrecio.length > 0 &&
@@ -89,6 +101,7 @@ function Panel({ p, orden, n, hover, setHover, ipsa }: {
           r.n1 !== r.n0 ? `Nominales al cierre (después de eventos): ${nominales(r.n1)}` : '',
           `Aporte a la rentabilidad: ${pct(r.aporte, 3)}`,
           r.nota ?? '',
+          p.fuentes && r.fuente_ini ? `Precio inicial: ${FUENTE_COD_LABEL[r.fuente_ini as FuenteCod] ?? r.fuente_ini} · final: ${FUENTE_COD_LABEL[r.fuente_fin as FuenteCod] ?? r.fuente_fin ?? '—'}` : '',
         ].filter(Boolean).join('\n')
         return (
           <Fragment key={r.nemo}>
@@ -100,6 +113,9 @@ function Panel({ p, orden, n, hover, setHover, ipsa }: {
               <span className="muted" style={{ textAlign: 'right' }}>{all.indexOf(r) + 1}</span>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {r.nemo}{(r.nota || r.sin_precio) && <span style={{ color: '#b35c00' }}> ⚠</span>}
+                {r.fuente_fin && FUENTE_MARCA[r.fuente_fin] && p.fuentes && (
+                  <sup className="muted" title={`Precio final: ${FUENTE_COD_LABEL[r.fuente_fin as FuenteCod] ?? r.fuente_fin}`}> {FUENTE_MARCA[r.fuente_fin]}</sup>
+                )}
               </span>
               <span style={{ textAlign: 'right' }}>{num((r.peso ?? 0) * 100, 1)}%</span>
               <span style={{ textAlign: 'right' }}>{nominales(r.n0)}</span>
@@ -135,7 +151,7 @@ function Panel({ p, orden, n, hover, setHover, ipsa }: {
 }
 
 /** AFP → Rentabilidad: cartera de acciones a inicio de mes, valorizada a fin de mes con dividendos y eventos. */
-export function AfpRentabilidadPage() {
+export function AfpRentabilidadPage({ fuente = 'safp' }: { fuente?: FuentePrecio }) {
   const [fondo, setFondo] = useState('A')
   const [mes, setMes] = useState<string | undefined>(undefined)
   const [data, setData] = useState<AfpRent | null>(null)
@@ -157,7 +173,7 @@ export function AfpRentabilidadPage() {
   const load = (f: string, m?: string) => {
     const hit = cache.current.get(`${f}|${m ?? ''}`)
     if (hit) return Promise.resolve(hit)
-    return api.afpRentabilidad(f, m).then((r) => {
+    return api.afpRentabilidad(f, m, fuente).then((r) => {
       cache.current.set(`${f}|${r.mes}`, r)
       if (!m) cache.current.set(`${f}|`, r)
       return r
@@ -176,7 +192,7 @@ export function AfpRentabilidadPage() {
 
   useEffect(() => {
     setSerie(null)
-    api.afpRentabilidadSerie(fondo).then((s) => {
+    api.afpRentabilidadSerie(fondo, fuente).then((s) => {
       setSerie(s)
       setDesde((d) => (d && s.meses.includes(d) ? d : s.meses[Math.max(0, s.meses.length - 36)]))
     }).catch((e) => setError((e as Error).message))
@@ -243,14 +259,14 @@ export function AfpRentabilidadPage() {
       const ctx = c.getContext('2d')!
       const opts = {
         orden: orden_, rowsOf, escala: escalaRetorno(frames, rowsOf), chart: ch, conIpsa,
-        subtitulo: `Rentabilidad de la cartera de acciones nacionales (ACC) a inicio de mes, mismos nominales, con dividendos y eventos · `
+        subtitulo: `Rentabilidad de la cartera de acciones nacionales (ACC) a inicio de mes, mismos nominales, con dividendos y eventos, ${FUENTE_TITULO[fuente]} · `
           + `${todas ? 'todas las acciones' : `las primeras ${n}`} por ${ORDEN_LABEL[orden]}`
           + (conIpsa ? ' · IPSA de precio (sin dividendos)' : ''),
       }
       const out = await grabarVideo(c, frames.length, (i) => drawRentFrame(ctx, frames[i], opts), exp.seg,
         (i) => setExporting(`Grabando ${mesLargo(frames[i].mes)} (${i + 1}/${frames.length})…`), () => cancelExport.current)
       c.remove()
-      if (out) download(out.blob, `rentabilidad_fondo${fondo}_${exp.desde}_${exp.hasta}.${out.ext}`)
+      if (out) download(out.blob, `rentabilidad_${fuente}_fondo${fondo}_${exp.desde}_${exp.hasta}.${out.ext}`)
     } catch (e) {
       setError(`No se pudo exportar: ${(e as Error).message}`)
     } finally {
@@ -288,11 +304,21 @@ export function AfpRentabilidadPage() {
   const btn = { marginRight: 4 }
   return (
     <div className="afp">
-      <h2>AFP · Rentabilidad de la cartera de acciones</h2>
+      <h2>AFP · Rentabilidad de la cartera de acciones ({FUENTE_TITULO[fuente]})</h2>
       <p className="muted">
         Para cada AFP y fondo: la cartera de acciones nacionales (ACC) al cierre del mes anterior, valorizada al cierre
         del mes con <strong>los mismos nominales</strong> (no considera compras ni ventas del mes), más los dividendos y
         lo recibido por acciones corporativas (divisiones, canjes, derechos de suscripción), que van debajo de cada acción.
+      </p>
+      <p className="muted" style={{ fontSize: '0.85rem' }}>
+        {fuente === 'safp'
+          ? <>Precios: los de valorización SAFP, los mismos de las carteras (el precio SAFP de un día es el del mercado del
+            día hábil anterior).</>
+          : <>Precios de cierre, en este orden: cierre del <b>boletín bursátil</b> del día → cierre de <b>EODHD</b> del día →
+            último cierre del boletín (<b>boletín anterior</b>, aunque sea viejo: acciones ilíquidas) → precio <b>SAFP</b> del
+            día hábil siguiente. Los boletines empiezan en enero 2016; antes, EODHD y SAFP. Junto a la acción, la letra dice
+            de dónde salió el precio final cuando no es el boletín del día: E = EODHD, A = boletín anterior, S = SAFP,
+            C = cartera.</>}
       </p>
       {error && <p className="error-text">{error}</p>}
       <p>
@@ -409,9 +435,9 @@ export function AfpRentabilidadPage() {
       )}
       <p>
         <strong>Descargar CSV:</strong>{' '}
-        <a href={afpRentabilidadExportUrl('resumen', fondo)}>rentabilidad del fondo {fondo}</a>{' · '}
-        <a href={afpRentabilidadExportUrl('detalle', fondo)}>detalle por acción del fondo {fondo}</a>{' · '}
-        <a href={afpRentabilidadExportUrl('resumen')}>rentabilidad, todos los fondos</a>
+        <a href={afpRentabilidadExportUrl('resumen', fondo, ';', fuente)}>rentabilidad del fondo {fondo}</a>{' · '}
+        <a href={afpRentabilidadExportUrl('detalle', fondo, ';', fuente)}>detalle por acción del fondo {fondo}</a>{' · '}
+        <a href={afpRentabilidadExportUrl('resumen', undefined, ';', fuente)}>rentabilidad, todos los fondos</a>
         <span className="muted"> (todos los meses; retornos como fracción; se rearma al consolidar CarterasAFP o si
           cambian dividendos o eventos)</span>
       </p>

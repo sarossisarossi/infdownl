@@ -112,6 +112,11 @@ def daily_pipeline(ctx: JobContext) -> None:
         docs = download_bulletin_range(db, today, today)
         ctx.log(f"daily download for {today}: {len(docs)} document(s)")
         _process_pending_documents(db, ctx)
+        # cierres nuevos del boletín: días nuevos de la rentabilidad diaria con precios de cierre
+        try:
+            _rentabilidad_diaria(ctx, db, fuentes=("cierre",))
+        except Exception as e:  # el boletín quedó cargado; la diaria se rearma al abrir la pestaña
+            ctx.log(f"ERROR rearmando la rentabilidad diaria: {e}")
     finally:
         db.close()
 
@@ -146,6 +151,26 @@ def load_dividendos(ctx: JobContext) -> None:
 _safp_lock = threading.Lock()
 
 
+def _rentabilidad_diaria(ctx: JobContext, db, fuentes: tuple[str, ...] = ("safp", "cierre")) -> None:
+    """Rearma la rentabilidad diaria (de cada fuente de precios) si cambió algo: carteras, eventos, precios SAFP,
+    boletines o EODHD. Es completa: con una cartera nueva, los días estimados con la cartera anterior se reemplazan
+    por los calculados con la nueva."""
+    from app.afp import rentabilidad as R
+    from app.afp import rentabilidad_diaria as D
+    from app.afp import service
+
+    output = service.paths()[1]
+    if not output.exists():
+        return
+    for f in fuentes:
+        with D._lock:
+            if D.up_to_date(db, output, f):
+                continue
+            n = D.build(db, f)
+        ctx.log(f"rentabilidad diaria ({R.FUENTE_LABEL[f]}): {n:,} filas (AFP × día, con días estimados hasta el "
+                f"último precio) → {D.path(output, f).name}")
+
+
 @register(JobType.safp_download)
 def safp_download(ctx: JobContext, dias: int = 10) -> None:
     """Descarga diaria de precios SAFP: ayer y cualquier día hábil pendiente de los últimos `dias`.
@@ -169,6 +194,14 @@ def safp_download(ctx: JobContext, dias: int = 10) -> None:
         except Exception as e:  # no tapar la descarga; se avisa y se reintenta mañana
             ctx.log(f"ERROR consolidando parquet SAFP: {e}")
             raise
+        # días nuevos de la rentabilidad diaria (estimados con la última cartera)
+        db = SessionLocal()
+        try:
+            _rentabilidad_diaria(ctx, db)
+        except Exception as e:  # la descarga quedó bien; la diaria se rearma al abrir la pestaña
+            ctx.log(f"ERROR rearmando la rentabilidad diaria: {e}")
+        finally:
+            db.close()
         if stats["errores"]:
             raise RuntimeError(f"no se pudieron descargar: {', '.join(stats['fallidos'])}")
     finally:
@@ -350,7 +383,7 @@ _afp_lock = threading.Lock()
 def afp_consolidate(ctx: JobContext, rebuild: bool = False, allow_overlap: bool = False) -> None:
     """Pestaña AFP → Consolidar: procesa los archivos nuevos o modificados de chistAFP* y rearma
     consolidado_afp.parquet (mismo código que `python -m app.afp.cli`). Uno a la vez."""
-    from app.afp import ranking, rentabilidad, service
+    from app.afp import ranking, rentabilidad, rentabilidad_diaria, service
     from app.afp.consolidate import SourceFileError
     from app.afp.update import UpdateError, update
 
@@ -404,10 +437,14 @@ def afp_consolidate(ctx: JobContext, rebuild: bool = False, allow_overlap: bool 
             ctx.log(f"inversión activa: {res:,} filas (AFP) y {pes:,} filas (acciones) → {names}")
         db = SessionLocal()
         try:
-            if not rentabilidad.up_to_date(output, rentabilidad.events_version(db)):
-                res, det = rentabilidad.build(db)
-                ctx.log(f"rentabilidad: {res:,} filas (AFP × mes) y {det:,} filas (acciones y eventos) → "
-                        + " y ".join(p.name for p in rentabilidad.paths(output)))
+            for f in rentabilidad.FUENTES:
+                with rentabilidad._lock:
+                    if rentabilidad.up_to_date(output, rentabilidad.version(db, f), f):
+                        continue
+                    res, det = rentabilidad.build(db, f)
+                ctx.log(f"rentabilidad ({rentabilidad.FUENTE_LABEL[f]}): {res:,} filas (AFP × mes) y {det:,} filas "
+                        f"(acciones y eventos) → " + " y ".join(p.name for p in rentabilidad.paths(output, f)))
+            _rentabilidad_diaria(ctx, db)
         finally:
             db.close()
     finally:

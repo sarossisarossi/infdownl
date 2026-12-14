@@ -5,6 +5,7 @@ import { AfpConsolidatePage } from './pages/AfpConsolidatePage'
 import { AfpAgregadaQueryPage } from './pages/AfpAgregadaQueryPage'
 import { AfpRankingPage } from './pages/AfpRankingPage'
 import { AfpRentabilidadPage } from './pages/AfpRentabilidadPage'
+import { AfpRentDiariaPage } from './pages/AfpRentDiariaPage'
 import { AfpQueryPage } from './pages/AfpQueryPage'
 import { AnalysisPage } from './pages/AnalysisPage'
 import { DividendsPage } from './pages/DividendsPage'
@@ -32,7 +33,7 @@ import { SafpPage } from './pages/SafpPage'
 import { RunPage } from './pages/RunPage'
 import { StockPage } from './pages/StockPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'analisis_monto' | 'analisis_semanal' | 'mercado_ver'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'afp_rent_diaria' | 'afp_rent_cierre' | 'afp_rent_diaria_cierre' | 'analisis_monto' | 'analisis_semanal' | 'mercado_ver'
 
 // Cinco filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD; carteras AFP; análisis.
 const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
@@ -88,7 +89,10 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'afp_consultar', label: 'Consultar' },
       { id: 'afp_agregada_consultar', label: 'Consultar agregada' },
       { id: 'afp_ranking', label: 'Ranking acciones' },
-      { id: 'afp_rentabilidad', label: 'Rentabilidad' },
+      { id: 'afp_rentabilidad', label: 'Rentabilidad (SAFP)' },
+      { id: 'afp_rent_diaria', label: 'Rent. diaria (SAFP)' },
+      { id: 'afp_rent_cierre', label: 'Rentabilidad (cierre)' },
+      { id: 'afp_rent_diaria_cierre', label: 'Rent. diaria (cierre)' },
     ],
   },
   {
@@ -158,7 +162,10 @@ function App() {
       {tab === 'afp_consultar' && <AfpQueryPage />}
       {tab === 'afp_agregada_consultar' && <AfpAgregadaQueryPage />}
       {tab === 'afp_ranking' && <AfpRankingPage />}
-      {tab === 'afp_rentabilidad' && <AfpRentabilidadPage />}
+      {tab === 'afp_rentabilidad' && <AfpRentabilidadPage key="safp" fuente="safp" />}
+      {tab === 'afp_rent_diaria' && <AfpRentDiariaPage key="safp" fuente="safp" />}
+      {tab === 'afp_rent_cierre' && <AfpRentabilidadPage key="cierre" fuente="cierre" />}
+      {tab === 'afp_rent_diaria_cierre' && <AfpRentDiariaPage key="cierre" fuente="cierre" />}
       {tab === 'analysis' && <AnalysisPage />}
       {tab === 'dividends' && <DividendsPage />}
       {tab === 'stocks' && <StockPage />}

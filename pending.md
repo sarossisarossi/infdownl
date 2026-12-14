@@ -35,6 +35,28 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
   siempre; no hay limpieza al arrancar.
 - Hecho: AFP › Rentabilidad compara con el IPSA del mismo período (2026-12-11). Idea: agregar el IPSA al CSV
   resumen y, si EODHD llega a tener un IPSA con dividendos, usarlo.
+- Hecho: AFP › **Rentabilidad diaria** con días estimados hasta hoy y validación contra la mensual y EODHD
+  (2026-12-11). Ideas: drilldown por acción de un día; estadísticas semanales (los precios SAFP no son de cierre,
+  así que la correlación diaria con el IPSA queda en ~0,88).
+- Hecho: rentabilidad mensual y diaria con **precios de cierre** (boletín → EODHD → boletín anterior → SAFP),
+  2026-12-11.
+- Hecho (datos, 2026-12-11): divisiones de abril 2016 y canje de diciembre 2016, cargados a mano y revisados con
+  los cierres del boletín:
+  - ENERSIS → 1 ENERSIS-AM + 1 ENERSIS-CH, el 20-abr: 184,95 ≈ 97,27 + 88,11. Abril queda en +4,1 % con cierres.
+  - ENDESA-AM → 2,8 ENELAM, el 28-dic: 299,98 = 2,8 × 107,14.
+- Hecho (datos, 2026-12-14): ENDESA → 1 ENDESA-AM + 1 ENDESA-CH el 20-abr-2016 (892,73 ≈ 623,85 + 281,39), cargado a
+  mano. Se borró el canje falso ENDESA → ENELGXCH. Abril 2016, fondo A: +1,59 % con cierres y +1,55 % con SAFP,
+  contra +1,64 % del IPSA. De marzo 2016 a febrero 2017, la familia ENERSIS/ENDESA/ENEL no tiene retornos raros:
+  las caídas de agosto y septiembre 2016 de ENDESA-CH y ENERSIS-CH son de mercado.
+- Corregido (cálculo, 2026-12-14), a raíz de esa revisión:
+  - **Diaria.** Una acción que se entrega entera en una división ya no se cuenta dos veces entre el día ex y el
+    cierre del mes. Daba +22 % en un día de abril 2016.
+  - **Cierre.** El día del cambio de nombre se usa el cierre del nombre viejo, antes que el SAFP del día siguiente
+    del nombre nuevo. Daba −4,6 % y +4,6 % el 20 y 21-abr-2016.
+- Pendiente (datos): revisar la serie ajustada de ENERSIS en Price + CA y Retornos. Tiene el alias ENERSIS →
+  ENERSIS-AM y además una parte de la división hacia ENERSIS-AM. ENDESA no tiene alias. En la
+  rentabilidad AFP no se cuenta doble, pero en la serie ajustada podría. Filas automáticas mal asignadas, sin efecto:
+  #158 en ENELAM y #170 en ENELGXCH.
 - Pendiente: pestaña **Performance** (por definir con el usuario; quizás ya cubierta por Rentabilidad).
 - Pendiente: consolidar `cartera_mensual_2026.csv`, que cambió desde la última consolidación (2026-11-05).
 

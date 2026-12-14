@@ -42,10 +42,16 @@ export function AfpLinesChart({ meses, series, mes, onPick, decimals = 1, colorO
   if (overflow > 0) endLabels.forEach((l) => { l.ly -= overflow })
   const years = new Set(ms.map((m) => m.slice(0, 4)))
   const every = years.size > 30 ? 5 : years.size > 14 ? 2 : 1
-  // períodos mensuales (AAAA-MM) o anuales (AAAA)
-  const yearTicks = ms.map((m, i) => [m, i] as const)
-    .filter(([m]) => (m.length === 4 || m.endsWith('-01')) && Number(m.slice(0, 4)) % every === 0)
-  const perLabel = (m: string) => (m.length === 4 ? m : mesLargo(m))
+  // períodos anuales (AAAA), mensuales (AAAA-MM) o diarios (AAAA-MM-DD): marca en cada cambio de año; en un
+  // rango diario corto, en cada cambio de mes
+  const porMes = ms.length > 0 && ms[0].length === 10 && years.size <= 2
+  const yearTicks = ms.map((m, i) => [m, i] as const).filter(([m, i]) => {
+    if (porMes) return i > 0 && m.slice(0, 7) !== ms[i - 1].slice(0, 7)
+    const nuevo = i === 0 ? m.length === 4 || m.slice(5, 7) === '01' : m.slice(0, 4) !== ms[i - 1].slice(0, 4)
+    return nuevo && Number(m.slice(0, 4)) % every === 0
+  })
+  const tickLabel = (m: string) => (porMes ? mesLargo(m.slice(0, 7)) : m.slice(0, 4))
+  const perLabel = (m: string) => (m.length === 4 ? m : m.length === 10 ? m.split('-').reverse().join('-') : mesLargo(m))
   const pick = (e: React.MouseEvent<SVGSVGElement>) => {
     const r = svgRef.current!.getBoundingClientRect()
     const px = ((e.clientX - r.left) / r.width) * W
@@ -67,7 +73,7 @@ export function AfpLinesChart({ meses, series, mes, onPick, decimals = 1, colorO
           </g>
         ))}
         {yearTicks.map(([m, i]) => (
-          <text key={m} x={x(i)} y={H - 8} textAnchor="middle" fontSize={11} fill="currentColor" opacity={0.6}>{m.slice(0, 4)}</text>
+          <text key={m} x={x(i)} y={H - 8} textAnchor="middle" fontSize={11} fill="currentColor" opacity={0.6}>{tickLabel(m)}</text>
         ))}
         {current >= 0 && <line x1={x(current)} x2={x(current)} y1={T} y2={H - B} stroke="currentColor" strokeOpacity={0.35} strokeDasharray="3 3" />}
         {afps.map((a) => {

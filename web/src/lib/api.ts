@@ -809,10 +809,12 @@ export interface AfpRentRow {
   nemo: string; emisor: string | null; n0: number; p0: number; n1: number; p1: number | null; div_ps: number
   dividendos: number; derechos: number; v0: number; v1: number | null; retorno: number | null; peso: number | null
   aporte: number | null; nota: string | null; sin_precio: boolean; subs: AfpRentSub[]
+  fuente_ini: string | null; fuente_fin: string | null
 }
 export interface AfpRentPanel {
   afp: string; fecha_ini: string; fecha_fin: string; valor_ini: number; valor_fin: number; dividendos: number
   eventos: number; retorno: number | null; cobertura: number | null; n_sin_precio: number; rows: AfpRentRow[]
+  fuentes: Record<FuenteCod, number | null> | null
 }
 export interface AfpRentIpsa { fecha_ini: string; valor_ini: number; fecha_fin: string; valor_fin: number; retorno: number }
 export interface AfpRent { fondo: string; mes: string; meses: string[]; fondos: string[]; afps: AfpRentPanel[]; total: AfpRentPanel; ipsa: AfpRentIpsa | null }
@@ -897,10 +899,50 @@ export function semanalExportUrl(ex: string, q: SemQ): string {
   return `/api/analisis/semanal/${encodeURIComponent(ex)}/export?${montoQs({ bolsas: q.bolsas, limpio: q.limpio, desde: q.desde, ventana: q.ventana, sep: ';' })}`
 }
 
-export function afpRentabilidadExportUrl(tabla: 'resumen' | 'detalle', fondo?: string, sep = ';'): string {
-  const q = new URLSearchParams({ tabla, sep })
+export type FuentePrecio = 'safp' | 'cierre'
+export const FUENTE_TITULO: Record<FuentePrecio, string> = { safp: 'precios SAFP', cierre: 'precios de cierre' }
+export type FuenteCod = 'boletin' | 'eodhd' | 'boletin_pegado' | 'safp'
+export const FUENTE_COD_LABEL: Record<FuenteCod, string> = {
+  boletin: 'boletín', eodhd: 'EODHD', boletin_pegado: 'boletín anterior', safp: 'SAFP',
+}
+
+export function afpRentabilidadExportUrl(tabla: 'resumen' | 'detalle', fondo?: string, sep = ';', fuente: FuentePrecio = 'safp'): string {
+  const q = new URLSearchParams({ tabla, sep, fuente })
   if (fondo) q.set('fondo', fondo)
   return `/api/afp/rentabilidad/export?${q}`
+}
+
+export function afpRentDiariaExportUrl(fondo?: string, sep = ';', fuente: FuentePrecio = 'safp'): string {
+  const q = new URLSearchParams({ sep, fuente })
+  if (fondo) q.set('fondo', fondo)
+  return `/api/afp/rentabilidad/diaria/export?${q}`
+}
+
+export interface AfpDiariaStats {
+  acumulado: number | null; n: number; max_caida: number | null; anual: number | null; vol_anual: number | null
+  mejor: number | null; peor: number | null; corr_ipsa: number | null; beta_ipsa: number | null; te_anual: number | null
+}
+export interface AfpDiaria {
+  fondo: string; fechas: string[]; primera: string; ultima: string; estimado_desde: string | null; ultima_cartera: string
+  afps: Record<string, (number | null)[]>; eodhd: Record<string, (number | null)[]>; cobertura: Record<string, (number | null)[]>
+  ipsa: (number | null)[]; stats: Record<string, AfpDiariaStats>
+}
+export type ControlEstado = 'ok' | 'revisar' | 'error' | 'sin_dato' | 'estimado'
+export interface AfpDiariaControlFila {
+  afp: string; mes: string; desde: string; hasta: string; dias: number; mensual: number | null; diaria: number | null
+  dif_mensual: number | null; control_mensual: ControlEstado; cobertura_min: number | null; cobertura_ok: boolean
+  eodhd: number | null; dif_eodhd: number | null; cobertura_eodhd: number | null; control_eodhd: ControlEstado
+  fuentes: Record<FuenteCod, number | null> | null
+  safp?: number | null; dif_safp?: number | null; control_safp?: ControlEstado
+}
+export interface AfpDiariaAlerta {
+  mes: string; nemo: string; fecha_ini: string; fecha_fin: string; retorno_safp: number | null
+  retorno_eodhd: number | null; dif: number | null; peso_max: number | null; n_carteras: number; fondos: string
+}
+export interface AfpDiariaControl {
+  fondo: string; tol_mensual: number; tol_eodhd: [number, number]; cob_min: number; alerta_dif: number
+  resumen: { control_mensual: Record<string, number>; control_eodhd: Record<string, number>; control_safp?: Record<string, number> }
+  filas: AfpDiariaControlFila[]; alertas: AfpDiariaAlerta[]
 }
 
 export function afpActivoExportUrl(tabla: 'resumen' | 'acciones', fondo?: string, sep = ';'): string {
@@ -959,11 +1001,20 @@ export const api = {
   afpRanking(fondo: string, mes?: string) {
     return request<AfpRanking>(`/afp/ranking?fondo=${encodeURIComponent(fondo)}${mes ? `&mes=${mes}` : ''}`, undefined, true)
   },
-  afpRentabilidad(fondo: string, mes?: string) {
-    return request<AfpRent>(`/afp/rentabilidad?fondo=${encodeURIComponent(fondo)}${mes ? `&mes=${mes}` : ''}`, undefined, true)
+  afpRentabilidad(fondo: string, mes?: string, fuente: FuentePrecio = 'safp') {
+    return request<AfpRent>(`/afp/rentabilidad?fondo=${encodeURIComponent(fondo)}&fuente=${fuente}${mes ? `&mes=${mes}` : ''}`, undefined, true)
   },
-  afpRentabilidadSerie(fondo: string) {
-    return request<AfpRentSerie>(`/afp/rentabilidad/serie?fondo=${encodeURIComponent(fondo)}`)
+  afpRentabilidadSerie(fondo: string, fuente: FuentePrecio = 'safp') {
+    return request<AfpRentSerie>(`/afp/rentabilidad/serie?fondo=${encodeURIComponent(fondo)}&fuente=${fuente}`)
+  },
+  afpRentDiaria(fondo: string, desde?: string, hasta?: string, fuente: FuentePrecio = 'safp') {
+    const q = new URLSearchParams({ fondo, fuente })
+    if (desde) q.set('desde', desde)
+    if (hasta) q.set('hasta', hasta)
+    return request<AfpDiaria>(`/afp/rentabilidad/diaria?${q}`, undefined, true)
+  },
+  afpRentDiariaControl(fondo: string, fuente: FuentePrecio = 'safp') {
+    return request<AfpDiariaControl>(`/afp/rentabilidad/diaria/control?fondo=${encodeURIComponent(fondo)}&fuente=${fuente}`, undefined, true)
   },
   afpActivo(fondo: string) {
     return request<AfpActivoSerie>(`/afp/ranking/activo?fondo=${encodeURIComponent(fondo)}`)

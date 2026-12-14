@@ -47,6 +47,11 @@ SPLITS = ("forward_split", "reverse_split")
 RECEIVE = ("spinoff", "stock_dividend_inkind", "exchange_other")
 RATIO_TOL = 0.03          # diferencia relativa para considerar que el ratio observado calza
 PRICE_MAX_AGE = 7         # días hacia atrás para el precio SAFP de cierre
+VERSION = 3               # cambia si cambia el cálculo o el formato de los archivos (fuerza rearmarlos)
+# Fuente de precios: "safp" = precios de valorización SAFP (los de las carteras); "cierre" = cierre del boletín
+# bursátil → cierre EODHD del día → último cierre del boletín (aunque sea viejo) → SAFP del día hábil siguiente
+FUENTES = ("safp", "cierre")
+FUENTE_LABEL = {"safp": "precios SAFP", "cierre": "precios de cierre"}
 
 TIPO_LABEL = {
     "forward_split": "Split", "reverse_split": "Split inverso", "bonus_issue": "Liberadas",
@@ -260,58 +265,76 @@ DETALLE_SCHEMA = pa.schema([
     ("nominales_fin", pa.float64()), ("px_fin", pa.float64()), ("dividendo_por_accion", pa.float64()),
     ("dividendos", pa.float64()), ("derechos", pa.float64()), ("valor_ini", pa.float64()),
     ("valor_fin", pa.float64()), ("retorno", pa.float64()), ("nota", pa.string()), ("sin_precio", pa.bool_()),
+    ("fuente_ini", pa.string()), ("fuente_fin", pa.string()),
 ])
 RESUMEN_SCHEMA = pa.schema([
     ("mes", pa.string()), ("fondo", pa.string()), ("afp", pa.string()), ("fecha_ini", pa.date32()),
     ("fecha_fin", pa.date32()), ("n_acciones", pa.int32()), ("valor_ini", pa.float64()),
     ("valor_ini_valorado", pa.float64()), ("valor_fin", pa.float64()), ("dividendos", pa.float64()),
     ("eventos", pa.float64()), ("retorno", pa.float64()), ("cobertura", pa.float64()), ("n_sin_precio", pa.int32()),
+    # fracción del valor final (acciones, sin dividendos) según de dónde salió el precio final; solo en "cierre"
+    ("f_boletin", pa.float64()), ("f_eodhd", pa.float64()), ("f_pegado", pa.float64()), ("f_safp", pa.float64()),
 ])
+FUENTE_COL = {"boletin": "f_boletin", "eodhd": "f_eodhd", "boletin_pegado": "f_pegado", "safp": "f_safp"}
 
 
-def compute(holdings, safp: dict[str, list[dict]], events_for, terms_for, aliases: list[dict],
-            parse_ratio, parse_strike) -> tuple[dict, dict]:
-    """Calcula todo. Devuelve (detalle, resumen) como columnas (dict de listas) con los esquemas de arriba."""
-    # precios de cierre de las carteras: (fecha, nemo) → precio (mediana entre AFP y fondos)
-    cart: dict[tuple[date, str], list[float]] = {}
-    for rows in holdings.values():
-        for f, h in rows:
-            for nemo, (u, p, _) in h.items():
-                if u and p:
-                    cart.setdefault((f, nemo), []).append(p)
-    cart_px = {k: statistics.median(v) for k, v in cart.items()}
-    present = {(f, nemo) for rows in holdings.values() for f, h in rows for nemo, (u, _, _) in h.items() if u}
-    safp_dates = {n: [r["fecha"] for r in rows if r.get("precio")] for n, rows in safp.items()}
-    safp_px = {n: [r["precio"] for r in rows if r.get("precio")] for n, rows in safp.items()}
-    alias_by_old: dict[str, list[dict]] = {}
-    for a in aliases:
-        alias_by_old.setdefault(service_normalize(a["pred"]), []).append(a)
-    ev_cache: dict[str, list[dict]] = {}
+class _Ctx:
+    """Precios y eventos compartidos por la rentabilidad mensual y la diaria."""
 
-    def evs(nemo: str, d0: date, d1: date) -> list[dict]:
-        if nemo not in ev_cache:
-            ev_cache[nemo] = sorted(events_for(nemo, date(1990, 1, 1), None), key=lambda e: e["fec_lim"])
+    def __init__(self, holdings, safp: dict[str, list[dict]], events_for, aliases: list[dict]):
+        # precios de cierre de las carteras: (fecha, nemo) → precio (mediana entre AFP y fondos)
+        cart: dict[tuple[date, str], list[float]] = {}
+        for rows in holdings.values():
+            for f, h in rows:
+                for nemo, (u, p, _) in h.items():
+                    if u and p:
+                        cart.setdefault((f, nemo), []).append(p)
+        self.holdings = holdings
+        self.cart_px = {k: statistics.median(v) for k, v in cart.items()}
+        self.present = {(f, nemo) for rows in holdings.values() for f, h in rows for nemo, (u, _, _) in h.items() if u}
+        self.safp_dates = {n: [r["fecha"] for r in rows if r.get("precio")] for n, rows in safp.items()}
+        self.safp_px = {n: [r["precio"] for r in rows if r.get("precio")] for n, rows in safp.items()}
+        self.alias_by_old: dict[str, list[dict]] = {}
+        for a in aliases:
+            self.alias_by_old.setdefault(service_normalize(a["pred"]), []).append(a)
+        self._events_for = events_for
+        self._ev: dict[str, list[dict]] = {}
+        self._obs: dict[tuple, float | None] = {}
+
+    def evs(self, nemo: str, d0: date, d1: date) -> list[dict]:
+        if nemo not in self._ev:
+            self._ev[nemo] = sorted(self._events_for(nemo, date(1990, 1, 1), None), key=lambda e: e["fec_lim"])
         # fec_lim = último día con derecho: el precio de ese día aún lo incluye, así que el evento es del mes en que
         # la acción queda ex. Cartera en d0 → cuenta desde d0; cartera en d1 (aún con derecho) → es del mes siguiente
-        return [e for e in ev_cache[nemo] if d0 <= e["fec_lim"] < d1]
+        return [e for e in self._ev[nemo] if d0 <= e["fec_lim"] < d1]
 
-    def safp_on_or_before(nemo: str, d: date) -> float | None:
-        ds_ = safp_dates.get(nemo)
+    def safp_on_or_before(self, nemo: str, d: date) -> float | None:
+        ds_ = self.safp_dates.get(nemo)
         if not ds_:
             return None
         i = bisect.bisect_right(ds_, d) - 1
-        return safp_px[nemo][i] if i >= 0 and (d - ds_[i]).days <= PRICE_MAX_AGE else None
+        return self.safp_px[nemo][i] if i >= 0 and (d - ds_[i]).days <= PRICE_MAX_AGE else None
 
+    def price_at(self, nemo: str, d: date, cartera: bool = True) -> float | None:
+        """Precio de cierre en d: el de las carteras (si `cartera`), si no el último SAFP hasta 7 días antes; si
+        la acción cambió de nombre hasta d, el del nombre nuevo."""
+        p = self.cart_px.get((d, nemo)) if cartera else None
+        if p is None:
+            p = self.safp_on_or_before(nemo, d)
+        if p is None:
+            for a in self.alias_by_old.get(nemo, []):
+                if a["fec_lim"] <= d:
+                    succ = service_normalize(a["succ"])
+                    p = (self.cart_px.get((d, succ)) if cartera else None) or self.safp_on_or_before(succ, d)
+                    if p is not None:
+                        break
+        return p
 
-    det = {f.name: [] for f in DETALLE_SCHEMA}
-    res = {f.name: [] for f in RESUMEN_SCHEMA}
-    obs_cache: dict[tuple, float | None] = {}
-
-    def observed(nemo: str, cp: str, d0: date, d1: date) -> float | None:
+    def observed(self, nemo: str, cp: str, d0: date, d1: date) -> float | None:
         key = (nemo, cp, d0, d1)
-        if key not in obs_cache:
+        if key not in self._obs:
             vals = []
-            for rows in holdings.values():
+            for rows in self.holdings.values():
                 dates = [f for f, _ in rows]
                 i = bisect.bisect_left(dates, d0)
                 if i >= len(rows) - 1 or rows[i][0] != d0 or rows[i + 1][0] > d1 + timedelta(days=5):
@@ -320,41 +343,129 @@ def compute(holdings, safp: dict[str, list[dict]], events_for, terms_for, aliase
                 n0 = h0.get(nemo, (0,))[0]
                 if n0 > 0 and h0.get(cp, (0,))[0] == 0 and h1.get(cp, (0,))[0] > 0:
                     vals.append(h1[cp][0] / n0)
-            obs_cache[key] = statistics.median(vals) if vals else None
-        return obs_cache[key]
+            self._obs[key] = statistics.median(vals) if vals else None
+        return self._obs[key]
+
+
+Serie = dict[str, tuple[list[date], list[float]]]   # nemo → (fechas ordenadas, precios)
+
+
+class Cierre:
+    """Precio de cierre de una acción en la fecha de mercado d, en este orden:
+    1. cierre del boletín bursátil de d (también con condición N);
+    2. cierre (sin ajustar) de EODHD de d;
+    3. último cierre del boletín antes de d, sin límite de antigüedad (acciones ilíquidas);
+    4. precio SAFP del día hábil siguiente (hasta 7 días después): el archivo SAFP de un día trae los precios del
+       mercado del día hábil anterior.
+    Si la acción cambió de nombre (alias con fecha hasta d), primero se busca el nombre nuevo. Un cierre exacto del día
+    (1 o 2) de cualquiera de los dos nombres gana a los respaldos (3 y 4): el día del cambio el nombre viejo aún
+    cierra y el nuevo a lo más tiene el SAFP del día siguiente."""
+
+    def __init__(self, cx: "_Ctx", boletin: Serie, eod: Serie):
+        self.cx, self.bol, self.eod = cx, boletin, eod
+
+    def dias(self, min_eod: int = 5) -> list[date]:
+        """Calendario de mercado: días con boletín, más los días con al menos `min_eod` acciones en EODHD."""
+        n: dict[date, int] = {}
+        for ds_, _ in self.eod.values():
+            for d in ds_:
+                n[d] = n.get(d, 0) + 1
+        out = {d for ds_, _ in self.bol.values() for d in ds_}
+        out.update(d for d, k in n.items() if k >= min_eod)
+        return sorted(out)
+
+    def _raw(self, nemo: str, d: date, exacto: bool = False) -> tuple[float, str] | None:
+        b = self.bol.get(nemo)
+        i = bisect.bisect_right(b[0], d) - 1 if b else -1
+        if i >= 0 and b[0][i] == d:
+            return b[1][i], "boletin"
+        e = self.eod.get(nemo)
+        if e:
+            j = bisect.bisect_right(e[0], d) - 1
+            if j >= 0 and e[0][j] == d:
+                return e[1][j], "eodhd"
+        if exacto:
+            return None
+        if i >= 0:
+            return b[1][i], "boletin_pegado"
+        ds_ = self.cx.safp_dates.get(nemo)
+        if ds_:
+            j = bisect.bisect_right(ds_, d)
+            if j < len(ds_) and (ds_[j] - d).days <= PRICE_MAX_AGE:
+                return self.cx.safp_px[nemo][j], "safp"
+        return None
+
+    def at(self, nemo: str, d: date) -> tuple[float, str, str] | None:
+        """(precio, fuente, nemo usado) o None."""
+        nombres = [service_normalize(a["succ"]) for a in self.cx.alias_by_old.get(nemo, []) if a["fec_lim"] <= d]
+        nombres.append(nemo)
+        for exacto in (True, False):
+            for n in nombres:
+                r = self._raw(n, d, exacto)
+                if r:
+                    return r[0], r[1], n
+        return None
+
+    def price(self, nemo: str, d: date) -> float | None:
+        r = self.at(nemo, d)
+        return r[0] if r else None
+
+
+def compute(holdings, safp: dict[str, list[dict]], events_for, terms_for, aliases: list[dict],
+            parse_ratio, parse_strike, cierre: tuple[Serie, Serie] | None = None) -> tuple[dict, dict]:
+    """Calcula todo. Devuelve (detalle, resumen) como columnas (dict de listas) con los esquemas de arriba.
+    `cierre` = (boletín, EODHD close) → fuente "cierre"; si no, precios SAFP (los de las carteras)."""
+    cx = _Ctx(holdings, safp, events_for, aliases)
+    pr = Cierre(cx, *cierre) if cierre is not None else None
+    cart_px, present, alias_by_old = cx.cart_px, cx.present, cx.alias_by_old
+    evs, safp_on_or_before, observed = cx.evs, cx.safp_on_or_before, cx.observed
+
+    det = {f.name: [] for f in DETALLE_SCHEMA}
+    res = {f.name: [] for f in RESUMEN_SCHEMA}
 
     for (afp, fondo), rows in sorted(holdings.items()):
         for (d0, h0), (d1, _h1) in zip(rows, rows[1:]):
             if (d1.year * 12 + d1.month) - (d0.year * 12 + d0.month) != 1:
                 continue  # hueco en los datos: no hay "mes anterior"
             mes = f"{d1:%Y-%m}"
-            tot = {"v0": 0.0, "v0ok": 0.0, "v1": 0.0, "div": 0.0, "ev": 0.0, "n": 0, "miss": 0}
+            tot = {"v0": 0.0, "v0ok": 0.0, "v1": 0.0, "div": 0.0, "ev": 0.0, "n": 0, "miss": 0, "fv": 0.0}
 
-            def price_end(nemo: str, _d1=d1, _d0=d0) -> float | None:
-                p = cart_px.get((_d1, nemo))
-                if p is None:
-                    p = safp_on_or_before(nemo, _d1)
-                if p is None:
-                    for a in alias_by_old.get(nemo, []):
-                        if a["fec_lim"] <= _d1:
-                            succ = service_normalize(a["succ"])
-                            p = cart_px.get((_d1, succ)) or safp_on_or_before(succ, _d1)
-                            if p is not None:
-                                break
-                return p
+            if pr is None:
+                def price_end(nemo: str, _d1=d1) -> float | None:
+                    return cx.price_at(nemo, _d1)
+                price_cum = safp_on_or_before
+            else:
+                def price_end(nemo: str, _d1=d1) -> float | None:
+                    return pr.price(nemo, _d1)
+                price_cum = pr.price
 
             ordered = sorted(h0.items(), key=lambda kv: -kv[1][0] * kv[1][1])
             for k, (nemo, (u, p, em)) in enumerate(ordered):
                 if u <= 0 or p <= 0:
                     continue
-                r = stock_month(nemo, u, p, evs(nemo, d0, d1), price_end, safp_on_or_before,
+                if pr is None:
+                    p_ini, f_ini = p, "cartera"
+                else:
+                    r0 = pr.at(nemo, d0)
+                    p_ini, f_ini = (r0[0], r0[1]) if r0 else (p, "cartera")
+                r = stock_month(nemo, u, p_ini, evs(nemo, d0, d1), price_end, price_cum,
                                 lambda cp, _n=nemo, _d0=d0, _d1=d1: observed(_n, cp, _d0, _d1),
                                 terms_for, parse_ratio, parse_strike, main_gone=(d1, nemo) not in present)
                 m = r["main"]
-                renamed = None
-                if m["n1"] and cart_px.get((d1, nemo)) is None and safp_on_or_before(nemo, d1) is None \
-                        and m["p1"] is not None:
-                    renamed = next((service_normalize(a["succ"]) for a in alias_by_old.get(nemo, [])), None)
+                renamed = f_fin = None
+                if pr is None:
+                    if m["n1"] and cart_px.get((d1, nemo)) is None and safp_on_or_before(nemo, d1) is None \
+                            and m["p1"] is not None:
+                        renamed = next((service_normalize(a["succ"]) for a in alias_by_old.get(nemo, [])), None)
+                    if m["p1"] is not None:
+                        f_fin = "cartera" if cart_px.get((d1, renamed or nemo)) is not None else "safp"
+                elif m["n1"] and m["p1"] is not None:
+                    r1 = pr.at(nemo, d1)
+                    f_fin = r1[1]
+                    if r1[2] != nemo:
+                        renamed = r1[2]
+                    tot["fv"] += m["n1"] * m["p1"]
+                    tot[f_fin] = tot.get(f_fin, 0.0) + m["n1"] * m["p1"]
                 tot["n"] += 1
                 tot["v0"] += m["v0"]
                 if m["sin_precio"]:
@@ -370,7 +481,7 @@ def compute(holdings, safp: dict[str, list[dict]], events_for, terms_for, aliase
                              "nominales_fin": m["n1"], "px_fin": m["p1"], "dividendo_por_accion": m["div_ps"],
                              "dividendos": m["dividendos"], "derechos": m["derechos"], "valor_ini": m["v0"],
                              "valor_fin": m["v1"], "retorno": m["retorno"], "nota": m["nota"],
-                             "sin_precio": m["sin_precio"]}.items():
+                             "sin_precio": m["sin_precio"], "fuente_ini": f_ini, "fuente_fin": f_fin}.items():
                     det[c].append(v)
                 extra = list(r["subs"])
                 if renamed:
@@ -383,7 +494,8 @@ def compute(holdings, safp: dict[str, list[dict]], events_for, terms_for, aliase
                                  "nominales_ini": None, "px_ini": None, "nominales_fin": s["nominales"],
                                  "px_fin": s["px_fin"], "dividendo_por_accion": None, "dividendos": None,
                                  "derechos": None, "valor_ini": None, "valor_fin": s["valor"], "retorno": None,
-                                 "nota": s["nota"], "sin_precio": False}.items():
+                                 "nota": s["nota"], "sin_precio": False, "fuente_ini": None,
+                                 "fuente_fin": None}.items():
                         det[c].append(v)
             if not tot["n"]:
                 continue
@@ -392,23 +504,69 @@ def compute(holdings, safp: dict[str, list[dict]], events_for, terms_for, aliase
                          "valor_fin": tot["v1"], "dividendos": tot["div"], "eventos": tot["ev"],
                          "retorno": tot["v1"] / tot["v0ok"] - 1 if tot["v0ok"] else None,
                          "cobertura": tot["v0ok"] / tot["v0"] if tot["v0"] else None,
-                         "n_sin_precio": tot["miss"]}.items():
+                         "n_sin_precio": tot["miss"],
+                         **{col: (tot.get(f, 0.0) / tot["fv"] if pr is not None and tot["fv"] else None)
+                            for f, col in FUENTE_COL.items()}}.items():
                 res[c].append(v)
     return det, res
 
 
+# ------------------------------------------------------------------ precios de cierre (fuente "cierre")
+def _serie_sql(db, q: str) -> Serie:
+    from sqlalchemy import text
+
+    tmp: dict[str, dict[date, float]] = {}
+    for nemo, d, px in db.execute(text(q)):
+        tmp.setdefault(service_normalize(nemo), {})[d] = float(px)
+    return {n: (sorted(v), [v[d] for d in sorted(v)]) for n, v in tmp.items()}
+
+
+def boletin_closes(db) -> Serie:
+    """Cierres de los boletines bursátiles (tabla prices), todas las condiciones."""
+    return _serie_sql(db, "select s.nemo, p.business_date, p.cierre from prices p join stocks s on s.id = p.stock_id "
+                          "where p.cierre > 0")
+
+
+def eod_series(db, col: str = "close") -> Serie:
+    """Precios EODHD de la bolsa de Santiago (SN): `close` (sin ajustar) o `adjusted_close`."""
+    assert col in ("close", "adjusted_close")
+    return _serie_sql(db, f"select code, date, {col} from eodhd.eod_price where exchange_code = 'SN' and {col} > 0")
+
+
+def precios_version(db) -> str:
+    """Huella de los precios de cierre: boletines y EODHD SN."""
+    from sqlalchemy import text
+
+    q = """select (select count(*)||':'||coalesce(max(business_date)::text,'')||':'||coalesce(max(id),0) from prices),
+                  (select count(*)||':'||coalesce(max(date)::text,'')||':'||coalesce(max(fetched_at)::text,'')
+                   from eodhd.eod_price where exchange_code = 'SN')"""
+    return "|".join(str(x) for x in db.execute(text(q)).one())
+
+
+def version(db, fuente: str = "safp") -> str:
+    v = f"v{VERSION}|{events_version(db)}"
+    return v + f"|{precios_version(db)}" if fuente == "cierre" else v
+
+
+def _check(fuente: str) -> str:
+    if fuente not in FUENTES:
+        raise service.FilterError(f"fuente no válida: {fuente} (use {' o '.join(FUENTES)})")
+    return fuente
+
+
 # ------------------------------------------------------------------ archivos guardados
-def paths(output: Path) -> tuple[Path, Path]:
-    return (output.with_name(output.stem + "_rentabilidad.parquet"),
-            output.with_name(output.stem + "_rentabilidad_detalle.parquet"))
+def paths(output: Path, fuente: str = "safp") -> tuple[Path, Path]:
+    suf = "" if fuente == "safp" else f"_{fuente}"
+    return (output.with_name(output.stem + f"_rentabilidad{suf}.parquet"),
+            output.with_name(output.stem + f"_rentabilidad{suf}_detalle.parquet"))
 
 
 def _stamp(output: Path, version: str) -> str:
     return json.dumps({"source_mtime_ns": output.stat().st_mtime_ns, "events": version})
 
 
-def up_to_date(output: Path, version: str) -> bool:
-    files = paths(output)
+def up_to_date(output: Path, version: str, fuente: str = "safp") -> bool:
+    files = paths(output, fuente)
     if not output.exists() or not all(p.exists() for p in files):
         return False
     try:
@@ -418,22 +576,24 @@ def up_to_date(output: Path, version: str) -> bool:
     return meta.get(b"mdhub_stamp", b"").decode() == _stamp(output, version)
 
 
-def build(db) -> tuple[int, int]:
+def build(db, fuente: str = "safp") -> tuple[int, int]:
     """Recalcula todo y reescribe los dos archivos (temporal + reemplazo). Devuelve (filas resumen, filas detalle)."""
     from app.extract.dividendos import _parse_ratio, normalize_descrip
     from app.store import safp_prices
     from app.store.investment_evolution import db_providers, parse_strike
     from app.store.price_links import db_alias_links
 
+    _check(fuente)
     _, output = service.paths()
-    version = events_version(db)
+    ver = version(db, fuente)
     holdings = _holdings()
     events_for, terms_for = db_providers(db)
+    cierre = (boletin_closes(db), eod_series(db, "close")) if fuente == "cierre" and holdings else None
     # sin acciones en las carteras no hace falta cargar los precios SAFP (~9 s)
     det, res = compute(holdings, safp_prices.all_prices(db) if holdings else {}, events_for, terms_for,
-                       db_alias_links(db), lambda d: _parse_ratio(normalize_descrip(d)), parse_strike)
-    stamp = {b"mdhub_stamp": _stamp(output, version).encode()}
-    resumen, detalle = paths(output)
+                       db_alias_links(db), lambda d: _parse_ratio(normalize_descrip(d)), parse_strike, cierre=cierre)
+    stamp = {b"mdhub_stamp": _stamp(output, ver).encode()}
+    resumen, detalle = paths(output, fuente)
     for cols, schema, path in ((det, DETALLE_SCHEMA, detalle), (res, RESUMEN_SCHEMA, resumen)):
         # ordenado por fondo y mes, en grupos chicos: leer un mes salta casi todo el archivo
         table = pa.table(cols, schema=schema.with_metadata(stamp)).sort_by([("fondo", "ascending"), ("mes", "ascending")])
@@ -446,14 +606,15 @@ def build(db) -> tuple[int, int]:
 _lock = threading.Lock()
 
 
-def ensure(db) -> Path:
+def ensure(db, fuente: str = "safp") -> Path:
     """Asegura que los archivos estén al día (los rearma si no) y devuelve la ruta del parquet consolidado."""
+    _check(fuente)
     _, output = service.paths()
     if not output.exists():
         raise FileNotFoundError("no existe el parquet consolidado: primero hay que consolidar CarterasAFP")
     with _lock:
-        if not up_to_date(output, events_version(db)):
-            build(db)
+        if not up_to_date(output, version(db, fuente), fuente):
+            build(db, fuente)
     return output
 
 
@@ -492,10 +653,10 @@ def ipsa_periodo(ipsa: tuple[list[date], list[float]], d0: date, d1: date) -> di
             "retorno": b[1] / a[1] - 1}
 
 
-def mes_detalle(db, fondo: str, mes: str | None = None) -> dict:
+def mes_detalle(db, fondo: str, mes: str | None = None, fuente: str = "safp") -> dict:
     """Paneles de un mes: por AFP (y total) la rentabilidad y el detalle por acción con sus eventos debajo."""
-    output = ensure(db)
-    resumen_p, detalle_p = paths(output)
+    output = ensure(db, fuente)
+    resumen_p, detalle_p = paths(output, fuente)
     res = ds.dataset(str(resumen_p)).to_table(filter=ds.field("fondo") == fondo).to_pylist()
     if not res:
         fondos = sorted(set(ds.dataset(str(resumen_p)).to_table(columns=["fondo"])["fondo"].to_pylist()))
@@ -521,6 +682,7 @@ def mes_detalle(db, fondo: str, mes: str | None = None) -> dict:
                 "v1": _f(m["valor_fin"]), "retorno": ret, "peso": peso,
                 "aporte": peso * ret if peso is not None and ret is not None else None,
                 "nota": m["nota"], "sin_precio": m["sin_precio"],
+                "fuente_ini": m.get("fuente_ini"), "fuente_fin": m.get("fuente_fin"),
                 "subs": [{"tipo": s["tipo"], "tipo_label": TIPO_LABEL.get(s["tipo"], s["tipo"]), "nemo": s["nemo"],
                           "descrip": s["descrip"], "fec_lim": s["fec_lim"].isoformat() if s["fec_lim"] else None,
                           "nominales": _f(s["nominales_fin"]), "px_fin": _f(s["px_fin"]),
@@ -543,7 +705,8 @@ def mes_detalle(db, fondo: str, mes: str | None = None) -> dict:
         panels.append({"afp": s["afp"], "fecha_ini": s["fecha_ini"].isoformat(), "fecha_fin": s["fecha_fin"].isoformat(),
                        "valor_ini": s["valor_ini"], "valor_fin": s["valor_fin"], "dividendos": s["dividendos"],
                        "eventos": s["eventos"], "retorno": _f(s["retorno"]), "cobertura": _f(s["cobertura"]),
-                       "n_sin_precio": s["n_sin_precio"], "rows": build_rows(mains, subs, s["valor_ini"])})
+                       "n_sin_precio": s["n_sin_precio"], "rows": build_rows(mains, subs, s["valor_ini"]),
+                       "fuentes": _fuentes(s)})
     panels.sort(key=lambda p: -p["valor_ini"])
 
     # total de las AFP: suma por acción (mismos precios), eventos sumados por (tipo, acción recibida, texto)
@@ -578,16 +741,31 @@ def mes_detalle(db, fondo: str, mes: str | None = None) -> dict:
              "valor_ini": v0, "valor_fin": v1, "dividendos": sum(p["dividendos"] for p in panels),
              "eventos": sum(p["eventos"] for p in panels), "retorno": v1 / v0ok - 1 if v0ok else None,
              "cobertura": v0ok / v0 if v0 else None, "n_sin_precio": sum(1 for a in mains if a["sin_precio"]),
-             "rows": build_rows(mains, {k: list(v.values()) for k, v in agg_subs.items()}, v0)}
+             "rows": build_rows(mains, {k: list(v.values()) for k, v in agg_subs.items()}, v0),
+             "fuentes": _fuentes_total(panels)}
     ipsa = ipsa_periodo(_ipsa(db), date.fromisoformat(total["fecha_ini"]), date.fromisoformat(total["fecha_fin"]))
-    return {"fondo": fondo, "mes": mes, "meses": meses, "fondos": fondos, "afps": panels, "total": total,
-            "ipsa": ipsa}
+    return {"fondo": fondo, "fuente": fuente, "mes": mes, "meses": meses, "fondos": fondos, "afps": panels,
+            "total": total, "ipsa": ipsa}
 
 
-def serie(db, fondo: str) -> dict:
+def _fuentes(s: dict) -> dict | None:
+    """Fracción del valor final por fuente del precio (solo en la fuente "cierre")."""
+    if s.get("f_boletin") is None:
+        return None
+    return {f: _f(s[col]) for f, col in FUENTE_COL.items()}
+
+
+def _fuentes_total(panels: list[dict]) -> dict | None:
+    if not panels or any(p["fuentes"] is None for p in panels):
+        return None
+    w = sum(p["valor_fin"] for p in panels)
+    return {f: _f(sum(p["fuentes"][f] * p["valor_fin"] for p in panels) / w) if w else None for f in FUENTE_COL}
+
+
+def serie(db, fondo: str, fuente: str = "safp") -> dict:
     """Rentabilidad mensual de cada AFP (y del total de las AFP, ponderado por monto) para un fondo."""
-    output = ensure(db)
-    res = ds.dataset(str(paths(output)[0])).to_table(filter=ds.field("fondo") == fondo).to_pylist()
+    output = ensure(db, fuente)
+    res = ds.dataset(str(paths(output, fuente)[0])).to_table(filter=ds.field("fondo") == fondo).to_pylist()
     if not res:
         raise service.FilterError(f"fondo no válido: {fondo}")
     meses = sorted({r["mes"] for r in res})
@@ -609,18 +787,18 @@ def serie(db, fondo: str) -> dict:
     for m in meses:
         p = ipsa_periodo(ix, *fechas[m])
         ipsa.append(p["retorno"] if p else None)
-    return {"fondo": fondo, "meses": meses, "afps": afps, "ipsa": ipsa}
+    return {"fondo": fondo, "fuente": fuente, "meses": meses, "afps": afps, "ipsa": ipsa}
 
 
-def csv_export(db, tabla: str, fondo: str | None = None, sep: str = ";"):
+def csv_export(db, tabla: str, fondo: str | None = None, sep: str = ";", fuente: str = "safp"):
     import io
 
     import pyarrow.csv as pacsv
 
     if tabla not in ("resumen", "detalle"):
         raise service.FilterError("tabla no válida: resumen o detalle")
-    output = ensure(db)
-    path = paths(output)[0 if tabla == "resumen" else 1]
+    output = ensure(db, fuente)
+    path = paths(output, fuente)[0 if tabla == "resumen" else 1]
     dataset = ds.dataset(str(path), format="parquet")
     expr = ds.field("fondo") == fondo if fondo else None
 

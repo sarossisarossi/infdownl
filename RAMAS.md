@@ -61,6 +61,15 @@ archivo; no se sigue modificando).
   huella del parquet y de los eventos de la base, se rearman al consolidar o al consultar si cambiaron), endpoints
   `/api/afp/rentabilidad?fondo=&mes=`, `/api/afp/rentabilidad/serie?fondo=`, `/api/afp/rentabilidad/export`.
   Gráfico de líneas compartido en `web/src/components/AfpLinesChart.tsx`.
+- Pestaña Rentabilidad diaria: `app/afp/rentabilidad_diaria.py` (usa `rentabilidad._Ctx` y `stock_month`; días
+  estimados con la última cartera; `fecha_mercado` = día SAFP anterior; controles contra la mensual y contra
+  EODHD SN; alertas por acción). Se rearma en `afp_consolidate` y en `safp_download` (`_rentabilidad_diaria` en
+  `app/jobs/pipelines.py`). Endpoints `/api/afp/rentabilidad/diaria?fondo=&desde=&hasta=`, `/diaria/control?fondo=`,
+  `/diaria/export`. Página `web/src/pages/AfpRentDiariaPage.tsx`.
+- Fuente de precios `fuente=safp|cierre` en las dos (`rentabilidad.FUENTES`, clase `rentabilidad.Cierre`: boletín →
+  EODHD close → boletín anterior → SAFP del día siguiente). Archivos con sufijo `_cierre`. Pestañas
+  `afp_rent_cierre` y `afp_rent_diaria_cierre` (mismas páginas con `fuente="cierre"`). `daily_pipeline` (boletín)
+  rearma la diaria con cierres.
 - Sección Monedas e índices (pestañas EODHD = descarga y Visualización = `MercadoVerPage`, endpoint
   `/api/eodhd/mercado/diaria`): `app/ingest/eodhd_mercado.py` (series fijas, calculadas BRLCLP/MXNCLP),
   endpoints `/api/eodhd/mercado`, `/mercado/descargar`, `/mercado/serie`, `/mercado/export`. El job `eodhd_eod`

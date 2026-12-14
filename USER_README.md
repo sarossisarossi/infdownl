@@ -751,7 +751,11 @@ guardan junto al parquet dos archivos con todos los meses y fondos:
 Debajo del gráfico de inversión activa hay enlaces para bajarlos en CSV (separador `;`, decimales con punto): la
 inversión activa del fondo, el peso activo por acción del fondo y la inversión activa de todos los fondos.
 
-## AFP › Rentabilidad
+## AFP › Rentabilidad (SAFP)
+
+Pestaña de la rentabilidad mensual con los precios de valorización SAFP. Hay una igual con precios de cierre;
+ver «AFP › Rentabilidad con precios de cierre» más abajo.
+
 
 Rentabilidad mensual de la cartera de **acciones nacionales (ACC)** de cada AFP, por fondo, con el total de las AFP.
 
@@ -827,6 +831,90 @@ la base (~30 s). Enlaces para bajarlos en CSV al final de la pestaña.
 Comparado con la tabla de Retornos (precio SAFP ajustado), el retorno por acción coincide (diferencia mediana 0);
 difiere en ~1 % de los casos, en general porque aquí se cuenta un evento que allá no (dividendos en acciones,
 emisiones de pago, repartos de capital).
+
+## AFP › Rentabilidad diaria (SAFP)
+
+La rentabilidad de la pestaña Rentabilidad, día a día. La cartera de acciones (ACC) de cada AFP al cierre del mes
+anterior se mantiene con **los mismos nominales** y se valoriza cada día hábil con el precio SAFP. Los dividendos y
+eventos entran el primer día en que la acción queda ex, es decir, el día siguiente a su fecha límite. El total AFP
+suma las carteras de todas las AFP del fondo. Hay datos desde 2001, cuando empiezan los precios SAFP diarios; cada
+fondo empieza cuando tuvo acciones.
+
+**Fechas de mercado.** El precio SAFP de un día es el del **día hábil anterior**: con él se valoriza el fondo ese
+día. Se verificó contra el IPSA: con la misma fecha la correlación diaria es 0,04, y corrida un día, 0,85. Por eso
+la pantalla muestra cada retorno en la fecha de mercado, el día en que ocurrió, y así se compara con el IPSA. El CSV
+trae las dos fechas: `fecha` (valorización, la de las carteras) y `fecha_mercado`.
+
+**Días estimados.** Después de la última cartera publicada, esa cartera se mantiene congelada y se valoriza hasta el
+último día con precios SAFP. Esos días se marcan como estimados: en el gráfico, una línea vertical marca dónde
+empiezan. Cuando se consolida una cartera nueva, el archivo se rearma completo y los días estimados se reemplazan por
+los calculados con la cartera real.
+
+**Pantalla.**
+
+- Fondo y rango de fechas, con atajos (1M, 3M, 6M, año actual, 1A, 3A, 5A, todo).
+- Gráfico **acumulado** desde el primer día del rango, con el IPSA, o **diferencia contra el IPSA** en puntos.
+- Tabla por AFP: acumulado, anualizado (solo con un año o más), volatilidad anual, máxima caída, mejor y peor día,
+  correlación, beta y tracking error contra el IPSA, y diferencia con el IPSA.
+
+**Validación.** Mes a mes, por AFP:
+
+- **Control 1, contra la mensual.** Los días del mes encadenados tienen que dar la rentabilidad mensual (tolerancia
+  0,01 pp). Una acción sin precio un día queda en su último valor, como en la valorización del fondo, así que el
+  encadenado cuadra; solo difiere cuando la mensual deja fuera una acción sin precio final. Con los datos de hoy
+  cuadra el 99,2 % de los meses × AFP.
+- **Control 2, contra EODHD.** La misma cartera, con los precios de cierre ajustados de EODHD (bolsa SN) en las
+  fechas de mercado. Como SAFP no usa precios de cierre, la diferencia normal del mes es de unos 0,5 pp (p90
+  1,3 pp desde 2015): ok hasta 1,5 pp y revisar hasta 3 pp. Hay que mirar también la cobertura EODHD, porque
+  EODHD no tiene todas las acciones chicas.
+- **Cobertura.** Fracción del valor que tuvo precio SAFP ese día. Bajo 95 % se marca.
+- **Acciones con diferencias.** Acciones cuyo retorno del mes con SAFP y eventos difiere en más de 5 pp del de
+  EODHD. Es lo primero que hay que mirar cuando el control 2 marca un mes: un precio SAFP malo (se corrige en
+  Precios corregidos) o un dividendo o evento mal cargado.
+
+**Actualización.** El archivo `consolidado_afp_rentabilidad_diaria.parquet` (por fondo, AFP y día, más
+`…_alertas.parquet`) se rearma completo, en ~1 minuto, cuando cambia algo de lo que usa: carteras, dividendos,
+eventos, alias, precios corregidos, precios SAFP o precios EODHD de Chile. Esto pasa:
+
+- al **consolidar CarterasAFP**, después de la rentabilidad mensual;
+- en el **job diario de precios SAFP**, después de consolidar los precios: agrega los días estimados nuevos;
+- y, si nada de eso corrió, al abrir la pestaña.
+
+## AFP › Rentabilidad con precios de cierre
+
+Las pestañas **Rentabilidad (cierre)** y **Rent. diaria (cierre)** son iguales a las de SAFP: misma cartera, mismos
+eventos, mismo video, IPSA, estadísticas y validación. Lo único que cambia es el precio de cada acción en cada fecha
+de mercado, que se busca en este orden:
+
+1. el cierre del **boletín bursátil** de ese día, también con condición N;
+2. el cierre de **EODHD** de ese día, sin ajustar (`close`), porque los dividendos y eventos ya los suma el cálculo;
+3. el **último cierre del boletín** anterior, aunque sea viejo (acciones ilíquidas);
+4. el precio **SAFP del día hábil siguiente**, que trae los precios del mercado de ese día.
+
+Si la acción cambió de nombre, primero se busca el nombre nuevo. El precio inicial del mes también es un cierre, no
+el precio informado en la cartera, así que el valor inicial difiere un poco del de la AFP. Si una acción no tiene
+precio en ninguna fuente al inicio, se usa el de la cartera.
+
+- **Boletines.** Empiezan el 20-ene-2016. Hasta 2015, las fuentes son EODHD (dos tercios del valor) y SAFP.
+- **Cuál es la fuente de cada precio.** En la pestaña mensual, cada panel dice qué fracción del valor final salió de
+  cada fuente. Junto a la acción, una letra indica la fuente del precio final cuando no es el boletín del día:
+  E = EODHD, A = boletín anterior, S = SAFP, C = cartera.
+- **La diaria.** Usa el calendario de los boletines y EODHD, con fechas de mercado: no hay desfase de un día. Contra
+  el IPSA, la correlación diaria es 0,98 y el tracking error 3,6 % (con SAFP, 0,88 y 8,4 %).
+- **Control 3 en la validación.** Compara el mes con la rentabilidad con precios SAFP. Difieren porque SAFP va un día
+  atrás y no es un cierre, sobre todo en meses volátiles. Por ejemplo, en marzo 2020 el fondo A da −18,9 % con
+  cierres y −25,2 % con SAFP, contra −15,4 % del IPSA.
+- **Control 1 antes de 2014.** Hay meses que no cuadran, porque algunas acciones no tienen precio en ninguna fuente al
+  cierre del mes: la mensual las deja fuera y la diaria las mantiene en su último precio.
+
+Lo que estos precios dejaron a la vista: en **abril 2016** falta en la base la división de Enersis en Enersis
+Américas y Enersis Chile. Está el cambio de nombre ENERSIS → ENERSIS-AM, pero no las acciones de Enersis Chile
+recibidas, así que el mes da −39,5 % para ENERSIS con cierres. Con SAFP no se notaba, porque las carteras aún la
+valorizaban a 186. Hay que cargar esa división en las acciones corporativas.
+
+**Archivos.** Se guardan como `consolidado_afp_rentabilidad_cierre*.parquet` y
+`consolidado_afp_rentabilidad_diaria_cierre*.parquet`. Se rearman igual que los de SAFP y, además, cuando cambian los
+boletines o los precios EODHD de Chile. El job diario del boletín agrega los días nuevos de la diaria con cierres.
 
 ## AFP › Consultar agregada
 
