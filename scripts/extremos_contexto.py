@@ -36,7 +36,7 @@ def main() -> None:
     db = SessionLocal()
     rows = db.execute(text(
         "select nemo, mes, retorno_total, origen, n_cambios from safp_monthly_return "
-        "where abs(retorno_total) >= :u and n_cambios > 0 order by nemo, mes"), {"u": a.umbral}).mappings().all()
+        "where fuente = 'afp' and abs(retorno_total) >= :u and n_cambios > 0 order by nemo, mes"), {"u": a.umbral}).mappings().all()
     series = safp_prices.all_prices(db, "ACC")
     aliases = db.execute(text("select old_nemo, new_nemo from nemo_alias where revoked_at is null")).all()
 

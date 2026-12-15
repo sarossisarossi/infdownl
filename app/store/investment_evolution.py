@@ -27,8 +27,10 @@ import itertools
 from datetime import date
 from decimal import ROUND_FLOOR, Decimal
 import re
+from bisect import bisect_right
 from typing import Callable
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.extract.dividendos import _parse_chilean_number, _parse_ratio, normalize_descrip, normalize_nemo
@@ -378,6 +380,66 @@ def db_price_for(db: Session) -> Callable[[str, date], tuple[float, date] | None
     return price_for
 
 
+_RATIO_RE = re.compile(r"(\d[\d.,]*)\s*X\s*(\d[\d.,]*)", re.I)
+_REMANENTE_RE = re.compile(r"REMANENTE|\bREM\b", re.I)
+FX_CODE = {"USD": "USDCLP", "UF": "CLFCLP"}
+
+
+def rights_fields(nemo: str, descrip: str, fec_pago: date | None, ratio_new, ratio_old, terms: dict | None,
+                  fx: Callable[[str, date], float | None]) -> dict:
+    """Lo que necesita el ajuste de precios de una emisión de pago: `n` (acciones nuevas por antigua), `strike`
+    en CLP (convertido a la fecha de término) y `motivo` si no se puede calcular. `terms`: correcciones a mano."""
+    terms = terms or {}
+    out = {"n": None, "strike": None, "motivo": None,
+           "valor_manual": terms.get("valor_derecho"), "nota": terms.get("note")}
+    rn, ro = terms.get("ratio_new"), terms.get("ratio_old")
+    if not (rn and ro):
+        rn, ro = ratio_new, ratio_old
+    if not (rn and ro):
+        rn, ro = _parse_ratio(normalize_descrip(descrip))
+    if not (rn and ro):
+        m = _RATIO_RE.search(descrip or "")
+        rn, ro = (_parse_chilean_number(x.rstrip(".,")) for x in m.groups()) if m else (None, None)
+    k, cur = terms.get("strike_price"), terms.get("strike_currency")
+    if k is None:
+        k, cur = parse_strike(descrip)
+    if rn and ro:
+        out["n"] = float(rn) / float(ro)
+    if k is not None and cur != "CLP":
+        rate = fx(cur, fec_pago) if fec_pago else None
+        k = None if rate is None else k * rate
+    out["strike"] = k
+    if out["valor_manual"] is not None:
+        return out
+    if parse_target(descrip, normalize_nemo(nemo)) != normalize_nemo(nemo):
+        out["motivo"] = "entrega otra serie: anotar el valor a mano"
+    elif out["n"] is None:
+        out["motivo"] = "no se pudo obtener el ratio"
+    elif k is None:
+        out["motivo"] = "sin precio de ejercicio (o sin tipo de cambio)"
+    return out
+
+
+def db_fx(db: Session) -> Callable[[str, date], float | None]:
+    """Tipo de cambio a CLP desde EODHD (último dato hasta 10 días antes de la fecha)."""
+    cache: dict[str, tuple[list, list]] = {}
+
+    def fx(cur: str, day: date) -> float | None:
+        code = FX_CODE.get(cur)
+        if code is None:
+            return None
+        if code not in cache:
+            # con exchange_code se usa el índice; sin él se recorre toda la tabla (30 s)
+            rows = db.execute(text("select date, close from eodhd.eod_price where exchange_code = 'FOREX' "
+                                   "and code = :c and close > 0 order by date"), {"c": code}).all()
+            cache[code] = ([r[0] for r in rows], [float(r[1]) for r in rows])
+        dates, values = cache[code]
+        i = bisect_right(dates, day) - 1
+        return values[i] if i >= 0 and (day - dates[i]).days <= 10 else None
+
+    return fx
+
+
 def db_providers(db: Session):
     """(events_for, terms_for) respaldadas por la base, sin las filas excluidas."""
     stock_by_norm = stocks_by_norm(db)
@@ -391,12 +453,15 @@ def db_providers(db: Session):
         (o.nemo, o.fec_lim, o.descrip_norm): {
             "strike_price": o.strike_price, "strike_currency": o.strike_currency,
             "ratio_new": o.ratio_new, "ratio_old": o.ratio_old,
+            "valor_derecho": o.valor_derecho, "note": o.note,
         }
         for o in db.query(RightsIssueTermsOverride)
     }
 
     def is_excluded(table: str, nemo: str, descrip: str, fec_lim: date) -> bool:
         return (table, normalize_nemo(nemo), normalize_descrip(descrip), fec_lim) in excluded
+
+    fx = db_fx(db)
 
     def events_for(ticker: str, since: date, until: date | None) -> list[dict]:
         stock = stock_by_norm.get(normalize_nemo(ticker))
@@ -421,7 +486,23 @@ def db_providers(db: Session):
                         "action_type": act_type[r.action_type_id], "descrip": r.descrip_vc,
                         "ratio_new": r.ratio_new, "ratio_old": r.ratio_old,
                         "counterparty": r.counterparty_nemo, "dedup_seq": r.dedup_seq})
+        _add_rights_fields(out, stock.nemo)
         return out
+
+    def _add_rights_fields(out: list[dict], nemo: str) -> None:
+        by_lim: dict[date, list[dict]] = {}
+        for e in out:
+            if e["kind"] == "action" and e["action_type"] == "rights_issue":
+                t = terms.get((normalize_nemo(nemo), e["fec_lim"], normalize_descrip(e["descrip"])))
+                e.update(rights_fields(nemo, e["descrip"], e["fec_pago"], e["ratio_new"], e["ratio_old"], t, fx))
+                by_lim.setdefault(e["fec_lim"], []).append(e)
+        # una emisión por fecha límite: la primera vuelta; las siguientes y los remanentes no se suman
+        for rows in by_lim.values():
+            main = [e for e in rows if not _REMANENTE_RE.search(e["descrip"])]
+            main.sort(key=lambda e: (e["fec_pago"] or date.max, e["dedup_seq"]))
+            for e in rows:
+                if e["valor_manual"] is None and (not main or e is not main[0]):
+                    e["motivo"] = "segunda vuelta o remanente: no se suma"
 
     def terms_for(ticker: str, fec_lim: date, descrip: str) -> dict | None:
         return terms.get((normalize_nemo(ticker), fec_lim, normalize_descrip(descrip)))

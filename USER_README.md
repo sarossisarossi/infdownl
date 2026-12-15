@@ -7,7 +7,8 @@ Web en `http://localhost:5173` (arrancar con `./start.sh`). Pestañas nuevas:
 | **Price + CA** | Precio diario SAFP crudo, ajustado (splits, liberadas, divisiones) y ajustado + dividendos (retorno total). Columnas Factor, Origen (qué nemo aportó el día en series empalmadas) y Corrección. Abajo, la tabla de ajustes con estado "aplicado / no aplicado: motivo". |
 | **Renombres** | Candidatos a cambio de nombre detectados y alias registrados (botón Anular). Un alias une la serie vieja con la nueva. |
 | **Términos** | Fecha de término de acciones que dejaron de transarse (precio congelado). Los meses posteriores no cuentan en retornos. |
-| **Retornos** | Retorno total mensual. Vistas: *Por acción* (año × mes), *Por año* (acciones × 12 meses + año; oculta las sin variación), *Por mes*, *Extremos* (umbral %). Botón **Recalcular ahora**. Se recalcula solo los días 1–5 de cada mes a las 7:30. |
+| **Fuentes de precio** | Cómo se elige el precio en cada fuente; meses en que EODHD y boletín dan factores distintos (px inicial y final de cada uno); vista por papel con las dos series y los días que difieren, con su explicación. Clic en un día: de dónde sale cada factor y, en emisiones de pago, cuánto valía la opción (OSA). Sección **Emisiones de pago**: valor del derecho que se suma al retorno, las que están por revisar y botón para anotar el valor a mano (después, recalcular Retornos). |
+| **Retornos** | Retorno total mensual. **Fuente de precios:** EODHD (por defecto; su cierre ajustado), Consolidada (boletín → EODHD → AFP; si AFP difiere más de 20 % del último boletín o EODHD, mantiene ese precio), Boletín o AFP (retornos antiguos, historia completa; las otras tres parten en 2016). Vistas: *Por acción* (año × mes), *Por año* (acciones × 12 meses + año; oculta las sin variación), *Por mes*, *Extremos* (umbral %). Botón **Recalcular ahora**. Se recalcula solo los días 1–5 de cada mes a las 7:30. |
 | **Precios corregidos** | Picos sospechosos (el precio salta y vuelve en 1–3 días) con valor sugerido; **Reemplazar** o **Excluir día**; formulario para cualquier día; lista de correcciones con **Anular**. El archivo SAFP no se toca. |
 
 Columnas de Extremos: *Desde / Hasta* = fechas del último precio del mes anterior y del mes; *Días* = días con
@@ -416,6 +417,18 @@ Balance, resultados y flujo de caja (anual y trimestral), acciones en circulaci�
   "Refrescar estas" las vuelve a bajar (10 llamadas cada una), por defecto saltando las ya al día. Conviene
   esperar un par de días después del reporte para que EODHD lo tenga cargado. Uso semanal sugerido: el sábado,
   rango lunes a viernes de la semana anterior.
+- **EODHD › Estados nuevos** (reemplaza en la práctica al bloque anterior): se elige cuántos días mirar (7 por
+  defecto, máx. 92) y "Buscar" consulta el calendario de resultados de EODHD (1 llamada por cada 7 días). Para cada
+  empresa vigente de US y SN que reportó mira **si la ficha que tenemos ya trae el trimestre** (resultado y balance con
+  ese período, tolerando 10 días), no solo si se bajó después del reporte. Situaciones: *por bajar* (reportó después de
+  la última descarga), *falta el trimestre* (se bajó pero EODHD aún no lo cargaba), *espera* (se intentó hace menos de
+  3 días), *sin respuesta* (4 intentos sin éxito: p. ej. reporta cada seis meses), *ficha sin estados* (reintentar no
+  sirve) y *al día*. **Chile:** el calendario cubre solo ~60 %, así que todas las chilenas con ficha se comparan con el
+  último trimestre vencido (cierre + 60 días; hoy 2026-09-30), aparezcan o no en el calendario. "Actualizar" vuelve a
+  bajar las *por bajar* y las *falta* (10 llamadas cada una), guarda **una copia con fecha** de cada ficha
+  (`data/raw/eodhd_fund/history/{BOLSA}/{CÓDIGO}/{AAAA-MM-DD}.json.gz`, ~20 KB; la ficha vigente no cambia de lugar) y
+  anota el intento en `eodhd.fund_update_attempt` (reintento cada 3 días, hasta 4). Abajo, **Novedades**: empresas que al
+  volver a bajarse trajeron períodos nuevos. Las OTC solo entran si salen en el calendario.
 - **EODHD › Ver fundamentales:** elegir bolsa → compañía (buscador, sector, vigentes/deslistadas, "solo con
   estados financieros") → ficha con datos generales, descripción, indicadores, **gráficos** (resultados,
   márgenes, balance, caja y deuda, flujo de caja, acciones en circulación, UPA real vs estimada; anual o

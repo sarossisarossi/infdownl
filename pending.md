@@ -53,10 +53,43 @@ dividendos: `docs/CHANGELOG_DIVIDENDOS.md`. Instrucciones para retomar con un as
     cierre del mes. Daba +22 % en un día de abril 2016.
   - **Cierre.** El día del cambio de nombre se usa el cierre del nombre viejo, antes que el SAFP del día siguiente
     del nombre nuevo. Daba −4,6 % y +4,6 % el 20 y 21-abr-2016.
-- Pendiente (datos): revisar la serie ajustada de ENERSIS en Price + CA y Retornos. Tiene el alias ENERSIS →
-  ENERSIS-AM y además una parte de la división hacia ENERSIS-AM. ENDESA no tiene alias. En la
-  rentabilidad AFP no se cuenta doble, pero en la serie ajustada podría. Filas automáticas mal asignadas, sin efecto:
-  #158 en ENELAM y #170 en ENELGXCH.
+- Revisado (2026-12-14): serie ajustada ENERSIS → ENERSIS-AM → ENELAM (Price + CA y Retornos). No había doble
+  conteo: la parte de la división hacia ENERSIS-AM se descarta por ser la misma serie. El problema era otro: la
+  parte hacia ENERSIS-CH no se aplicaba, porque se validaba con el precio propio de ENERSIS después del cambio de
+  nombre (SAFP lo sigue publicando a 186,01 = AM + CH). Corregido en `price_adjust.resolve_events`: las divisiones
+  se validan contra la serie empalmada. En las 75 acciones con renombres o canjes, solo cambia este evento. ENELAM
+  en abril 2016 pasa de −42,6 % a −6,9 %.
+- Pendiente: el −6,9 % de ENELAM en abril 2016 sigue sin ser el retorno real (≈ +2 a +4 %). El primer día ex, SAFP
+  valoriza con un reparto teórico: AM 114,58 + CH 71,43. Al día siguiente ya usa precios de mercado: AM 99,82 y
+  CH 88,64. Opción: medir el multiplicador de la división con el segundo día ex cuando la serie es SAFP (que va un
+  día atrás). Antes de cambiarlo, revisar el efecto en todas las divisiones.
+- Hecho (2026-12-14): tabla de Retornos recalculada (270 acciones, 65.290 meses, hasta 2026-11). Cambian ENELAM
+  abr-2016 (−42,6 % → −6,9 %) y ENDESA-AM dic-2016 (−1,3 % → −3,4 %); salen 119 meses de ENDESA-AM posteriores al canje.
+- Revisión de corporate actions (2026-12-14, solo lectura). Splits, liberadas y divisiones: 286 eventos, 165
+  aplicados; de los 121 no aplicados, 106 son anteriores a la serie de precios y 15 caen dentro. Solo 2 distorsionan
+  un retorno, ambos por no haber precio de la sociedad entregada:
+  - GASCO 2021-07 (GASCOINV, sin precios): −18,8 % en el mes, con −13 % el 29-jul.
+  - CGE 2017-01 (CGEGAS, precios desde 2017-08): −29,9 %, caída de 900 a 645 el 31-ene.
+  - El ajuste del segundo día ex solo afectaría a ENERSIS: hay 2 divisiones aplicadas y en GASCO 2016 no cambia.
+  - ENDESA (nombre viejo) sigue en Retornos con meses en 0 % después de 2016-04: candidata a fecha de término.
+- Hecho (datos, 2026-12-14): correcciones SAFP del 21-abr-2016 con el cierre del boletín (ENDESA-CH 623,85,
+  ENDESA-AM 281,39, ENERSIS-AM 97,27, ENERSIS-CH 88,11; #32 a #35), alias ENDESA → ENDESA-CH (#39) y sin fecha de
+  término en ENDESA. Retornos: ENELGXCH abr-2016 −4,5 % con historia desde 2001; ENELAM abr-2016 +9,3 %. La
+  rentabilidad AFP (fondos A a E, SAFP y cierre) no cambia. Reemplaza los pendientes de ENERSIS de arriba.
+- Hecho (2026-12-14): Retornos con selector de fuente (`app/store/price_sources.py`, migración `d4a7b0e3f6c9`,
+  columna `fuente` en `safp_monthly_return`): EODHD (por defecto en la pantalla), Consolidada, Boletín y AFP.
+  Desde 2016 salvo AFP. Sin commit. Limitaciones: EODHD no cubre el 28 % del valor AFP de 2016 (0,4 a 5,6 % desde
+  2017) y trae saltos sin ajustar (LTM 2022-09, CAMPOS 2018-05, COPEVAL 2019-06, CEM); el boletín de ESVAL-A salta
+  entre 0,001 y 0,03.
+- Hecho (2026-12-14): pestaña **Fuentes de precio** (`app/store/price_compare.py`). El «28 % sin EODHD en 2016» era
+  un error de medición (no seguía renombres): es 0,14 %. La consolidada cubre el 100 % del valor AFP.
+- Saltos contrastados con el boletín: falsos en EODHD CAMPOS 2018-05, COPEVAL 2019-06 y CEM 2021-12; falsos en la
+  consolidada INVERNOVA 2016-05 (AFP antiguo) y dudoso ESVAL-A 2017-07 (un solo precio 0,002). 
+- **Pendiente, a corregir más adelante** (pedido por el usuario): CGE 2016-10, boletín y consolidada −79 %. Parece el
+  canje 4,7339 × 1, que no se ajusta (sin confirmar).
+- Por decidir: extender la consolidada antes de 2016; y si la Rentabilidad AFP debe cambiar de orden de precios.
+- Test inestable, no relacionado: `test_manual_entry_api.py::test_delete_manual_rows_and_stock_with_audit_and_guards`.
+  Lee `dividend_change_log` sin `order_by` y a veces el orden sale distinto.
 - Pendiente: pestaña **Performance** (por definir con el usuario; quizás ya cubierta por Rentabilidad).
 - Pendiente: consolidar `cartera_mensual_2026.csv`, que cambió desde la última consolidación (2026-11-05).
 
@@ -293,3 +326,27 @@ nada, guardar historial**.
 - [pendiente] Después de la carga: `verify` y revisar en la pestaña los botones "Para revisar".
 - [a revisar] Datos de EODHD: UPA de chilenas con cambio de escala USD/CLP entre años (SQM-B); acciones del
   balance de SQM-B suman series A y B; algunos ETF vienen como Common Stock (p. ej. 2WVE) y cuestan 10 igual.
+- Hecho (2026-12-14): en Fuentes de precio › Por papel, clic en un día abre el desglose del factor (cierre /
+  referencia de cada fuente, eventos y, en emisiones de pago, lo que valía la opción OSA). Sin commit.
+- Hecho (2026-12-14, pedido del usuario): las emisiones de pago se ajustan en boletín, consolidada y AFP (y en
+  Price + CA): valor n·máx(S − K, 0) al término de la opción, anotado en la fecha ex. Si vale más que la acción,
+  queda por revisar. Valor a mano en `rights_issue_terms_override.valor_derecho` (migración `e5b8c1f4a7d0`); LTM
+  2022 cargado en 0. Retornos recalculados. Sin commit.
+- Resuelto (2026-12-15) con valor a mano y nota en el registro: INVERMAR 2016-10 = 9,31 (referencia 50 = promedio de los
+  precios medios del 17 al 20-10; strike ≈ 47,7; retornos del mes +9 % AFP, +12 % boletín, +37 % consolidada);
+  TELEX-B 2002-04 = 0 (precio SAFP no refleja la dilución y queda congelado en 24,00 desde el 13-08-2002);
+  EDELPA 2022-10 = 60,44 (83,79 − TERP 23,33). Retornos recalculados.
+- **Pendiente:** el boletín de EDELPA arrastra el único precio de oct-2022 (83,79) hasta 2026 (+72 % en 2022-10):
+  falta marcarlo sin precio. La consolidada de INVERMAR 2016-10 (+37 %) sigue más alta que las otras fuentes.
+- **LTM 2022: la caída se reparte en 3 meses** por el short squeeze (acciones nuevas T+18 vs ventas en corto T+2):
+  sep −77 % (216 → 50; día ex 8-09: 201 → 35 y rebote hasta 121), oct −74 % (28-10: 45 → 13 al entrar las acciones
+  nuevas), nov −59 % (≈6). Acumulado ≈ −97 %. Para pruebas de trading, septiembre 2022 tiene un precio inflado.
+- Hecho (2026-12-15): pestaña **EODHD › Estados nuevos** (`app/store/fund_updates.py`, `/eodhd/fund/updates*`,
+  tabla `eodhd.fund_update_attempt`, migración `a6c2e9d4b8f1`, copias con fecha en `data/raw/eodhd_fund/history/`).
+  «Al día» = la ficha trae el trimestre (antes: solo «bajada después del reporte», fallaba en 12 %). Chile se revisa
+  contra el último trimestre vencido (el calendario cubre ~60 %). Prueba real: 44 chilenas atrasadas, 440 llamadas,
+  **0 de 44 trajeron el 2026-09-30**: EODHD aún no lo tiene (QUINENCO reportó el 27-11). Reintento el 18-12 y cada
+  3 días. Sin commit; la pestaña no se vio en el navegador (extensión desconectada).
+  Pendiente: programarlo cada semana (hoy es manual); OTC fuera salvo calendario; el bloque viejo «Actualizar las
+  que reportaron» de Descarga fundamentales sigue ahí (se puede quitar).
+- UF solo hay desde 2025 (EODHD CLFCLP): emisiones en UF anteriores quedan sin ajustar.

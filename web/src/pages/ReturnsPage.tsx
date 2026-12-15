@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, type MonthlyReturn, type ReturnsSummary } from '../lib/api'
+import { api, type MonthlyReturn, type ReturnsSource, type ReturnsSummary } from '../lib/api'
 import { fmtNum } from '../lib/priceFormat'
 
 type View = 'nemo' | 'anio' | 'mes' | 'extremos'
 
+const FUENTES: { id: ReturnsSource; label: string; nota: string }[] = [
+  { id: 'eodhd', label: 'EODHD', nota: 'Cierre ajustado de EODHD (bolsa de Santiago), con sus propios ajustes y dividendos. Desde 2016. No trae todas las acciones: en 2016 faltan las Enersis y Endesa antiguas.' },
+  { id: 'consolidada', label: 'Consolidada', nota: 'Boletín; si no hay, EODHD (solo si difiere hasta 20 % de AFP); si no, AFP. Si AFP difiere más de 20 % del último precio de boletín o EODHD, se mantiene ese precio. Con nuestras acciones corporativas y dividendos. Desde 2016.' },
+  { id: 'boletin', label: 'Boletín', nota: 'Cierres del boletín bursátil, con nuestras acciones corporativas y dividendos. Desde 2016; los días sin transacciones repiten el último cierre.' },
+  { id: 'afp', label: 'AFP (retornos antiguos)', nota: 'Precios SAFP (promedio), con nuestras acciones corporativas y dividendos. Historia completa.' },
+]
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
 const pct = (v: number | null | undefined, digits = 1) =>
   v === null || v === undefined ? '' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`
@@ -23,6 +29,7 @@ const frozenTitle = (r: MonthlyReturn) =>
 export function ReturnsPage({ onOpen }: { onOpen: (nemo: string) => void }) {
   const [summary, setSummary] = useState<ReturnsSummary | null>(null)
   const [view, setView] = useState<View>('nemo')
+  const [fuente, setFuente] = useState<ReturnsSource>('eodhd')
   const [nemo, setNemo] = useState('')
   const [mes, setMes] = useState('')
   const [anio, setAnio] = useState(0)
@@ -33,23 +40,23 @@ export function ReturnsPage({ onOpen }: { onOpen: (nemo: string) => void }) {
   const [msg, setMsg] = useState<string | null>(null)
 
   const loadSummary = () =>
-    api.returnsSummary().then((s) => {
+    api.returnsSummary(fuente).then((s) => {
       setSummary(s)
-      setNemo((n) => n || s.nemos[0] || '')
-      setMes((m) => m || s.meses[0] || '')
-      setAnio((y) => y || Number(s.meses[0]?.slice(0, 4)) || 0)
+      setNemo((n) => (s.nemos.includes(n) ? n : s.nemos[0] || ''))
+      setMes((m) => (s.meses.includes(m) ? m : s.meses[0] || ''))
+      setAnio((y) => (s.meses.some((m) => Number(m.slice(0, 4)) === y) ? y : Number(s.meses[0]?.slice(0, 4)) || 0))
     }).catch((e) => setError((e as Error).message))
-  useEffect(() => { loadSummary() }, [])
+  useEffect(() => { loadSummary() }, [fuente])
 
   useEffect(() => {
     setError(null)
     setRows(null)
-    const p = view === 'nemo' ? (nemo ? api.returnsByNemo(nemo) : null)
-      : view === 'anio' ? (anio ? api.returnsByYear(anio) : null)
-      : view === 'mes' ? (mes ? api.returnsByMonth(mes) : null)
-      : api.returnsExtremes(umbral / 100, soloCambios)
+    const p = view === 'nemo' ? (nemo ? api.returnsByNemo(nemo, fuente) : null)
+      : view === 'anio' ? (anio ? api.returnsByYear(anio, fuente) : null)
+      : view === 'mes' ? (mes ? api.returnsByMonth(mes, fuente) : null)
+      : api.returnsExtremes(umbral / 100, soloCambios, fuente)
     p?.then(setRows).catch((e) => setError((e as Error).message))
-  }, [view, nemo, anio, mes, umbral, soloCambios])
+  }, [view, nemo, anio, mes, umbral, soloCambios, fuente])
 
   const rebuild = () => {
     setMsg('recalculando… (unos 30 s; el detalle queda en Jobs)')
@@ -61,9 +68,15 @@ export function ReturnsPage({ onOpen }: { onOpen: (nemo: string) => void }) {
     <div>
       <h2>Retornos mensuales</h2>
       <p className="muted">
-        Retorno total de cada acción SAFP: precio ajustado por acciones corporativas y con los dividendos reinvertidos (serie
-        Price + CA), cierre a cierre de mes. Una serie por papel (los nombres antiguos quedan dentro del vigente) y solo meses
-        cerrados. Se recalcula sola los días 1 a 5 de cada mes a las 07:30, después de la descarga SAFP.
+        Retorno total mensual de cada acción, cierre a cierre de mes y con los dividendos reinvertidos. Solo meses cerrados.
+        Se recalcula solo los días 1 a 5 de cada mes a las 07:30, después de la descarga SAFP.
+      </p>
+      <p>
+        Fuente de precios:{' '}
+        <select value={fuente} onChange={(e) => setFuente(e.target.value as ReturnsSource)}>
+          {FUENTES.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+        </select>{' '}
+        <span className="muted">{FUENTES.find((f) => f.id === fuente)?.nota}</span>
       </p>
       {summary && (
         <p className="muted">

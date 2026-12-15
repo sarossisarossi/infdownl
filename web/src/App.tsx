@@ -19,12 +19,14 @@ import { AnalisisMontoPage } from './pages/AnalisisMontoPage'
 import { AnalisisSemanalPage } from './pages/AnalisisSemanalPage'
 import { MercadoVerPage } from './pages/MercadoVerPage'
 import { EodhdFundDownloadPage } from './pages/EodhdFundDownloadPage'
+import { EodhdFundUpdatesPage } from './pages/EodhdFundUpdatesPage'
 import { InvestmentEvolutionPage } from './pages/InvestmentEvolutionPage'
 import { ManualEntryPage } from './pages/ManualEntryPage'
 import { JobsPage } from './pages/JobsPage'
 import { AdjustedPricesPage } from './pages/AdjustedPricesPage'
 import { AliasesPage } from './pages/AliasesPage'
 import { EndDatesPage } from './pages/EndDatesPage'
+import { PriceSourcesPage } from './pages/PriceSourcesPage'
 import { ReturnsPage } from './pages/ReturnsPage'
 import { PriceOverridesPage } from './pages/PriceOverridesPage'
 import { QualityPage } from './pages/QualityPage'
@@ -33,7 +35,7 @@ import { SafpPage } from './pages/SafpPage'
 import { RunPage } from './pages/RunPage'
 import { StockPage } from './pages/StockPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'afp_rent_diaria' | 'afp_rent_cierre' | 'afp_rent_diaria_cierre' | 'analisis_monto' | 'analisis_semanal' | 'mercado_ver'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_sources' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund_nuevos' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'afp_rent_diaria' | 'afp_rent_cierre' | 'afp_rent_diaria_cierre' | 'analisis_monto' | 'analisis_semanal' | 'mercado_ver'
 
 // Cinco filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD; carteras AFP; análisis.
 const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
@@ -61,6 +63,7 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'aliases', label: 'Renombres' },
       { id: 'end_dates', label: 'Términos' },
       { id: 'returns', label: 'Retornos' },
+      { id: 'price_sources', label: 'Fuentes de precio' },
     ],
   },
   {
@@ -71,6 +74,7 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'eodhd_dividendos', label: 'Descarga dividendos' },
       { id: 'eodhd_bulk', label: 'Descarga bulk (por día)' },
       { id: 'eodhd_fund_descarga', label: 'Descarga fundamentales' },
+      { id: 'eodhd_fund_nuevos', label: 'Estados nuevos' },
       { id: 'eodhd_fund', label: 'Ver fundamentales' },
     ],
   },
@@ -150,6 +154,7 @@ function App() {
       {tab === 'eodhd_dividendos' && <EodhdDownloadPage key="div" kind="div" />}
       {tab === 'eodhd_bulk' && <EodhdBulkPage />}
       {tab === 'eodhd_fund_descarga' && <EodhdFundDownloadPage />}
+      {tab === 'eodhd_fund_nuevos' && <EodhdFundUpdatesPage />}
       {tab === 'eodhd_fund' && <EodhdFundPage />}
       {tab === 'eodhd_mercado' && <EodhdMercadoPage onVer={(k) => { localStorage.setItem('mdhub.mercado.ver', k); setTab('mercado_ver') }} />}
       {tab === 'mercado_ver' && <MercadoVerPage />}
@@ -198,6 +203,7 @@ function App() {
           }}
         />
       )}
+      {tab === 'price_sources' && <PriceSourcesPage />}
       {tab === 'returns' && (
         <ReturnsPage
           onOpen={(n) => {

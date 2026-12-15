@@ -69,7 +69,7 @@ export interface SafpAdjustingEvent {
   reason: string | null
   effective_from: string | null
   nemo: string
-  categoria: 'accion' | 'dividendo'
+  categoria: 'accion' | 'dividendo' | 'emision'
   monto: number | null
   precio_cum: number | null
   heredado_de: string | null
@@ -162,6 +162,32 @@ export interface MonthlyReturn {
   n_dias: number
   n_cambios: number
   origen: string | null
+}
+export type ReturnsSource = 'eodhd' | 'consolidada' | 'boletin' | 'afp'
+export interface SourceSide { px_ini: number; px_fin: number; factor: number }
+export interface SourcesCompare {
+  comparados: number
+  difieren: number
+  nemos: string[]
+  filas: { nemo: string; mes: string; eodhd: SourceSide; boletin: SourceSide; diferencia: number; n_cambios_boletin: number }[]
+}
+export interface SourceNemo {
+  nemo: string
+  fechas: string[]
+  boletin: number[]
+  eodhd: number[]
+  dias: {
+    fecha: string; fecha_ant: string; bol_ant: number; bol: number; eod_ant: number | null; eod: number | null
+    factor_bol: number; factor_eod: number; diferencia: number; explicacion: string
+    ref_bol: number; ref_eod: number | null
+    eventos: { tipo: string; descrip: string; aplicado: boolean; motivo: string | null }[]
+    derechos: { nemo: string; ratio: number; desde: string; hasta: string; primero: number; ultimo: number; medio: number | null } | null
+  }[]
+}
+export interface RightsSide { estado: 'aplicado' | 'a mano' | 'revisar' | 'no aplicado'; valor: number | null; precio: number | null; detalle: string | null }
+export interface RightsIssue {
+  nemo: string; fec_lim: string; fec_pago: string | null; descrip: string; n: number | null; strike: number | null
+  valor_manual: number | null; nota: string | null; boletin: RightsSide | null; afp: RightsSide | null
 }
 export interface ReturnsSummary {
   nemos: string[]
@@ -652,6 +678,46 @@ export interface FundReported {
   calendar_calls: number
   reported: number // reportes US/SN en el calendario (incluye fondos, deslistadas, etc.)
   rows: FundReportedRow[] // solo empresas vigentes del universo
+}
+
+export interface FundUpdateRow {
+  exchange_code: string
+  code: string
+  name: string | null
+  report_date: string | null
+  before_after_market: string | null
+  target_period: string
+  source: string
+  ok_at: string | null
+  last_income: string | null
+  last_balance: string | null
+  attempts: number
+  last_attempt: string | null
+  situation: 'por_bajar' | 'falta' | 'espera' | 'sin_respuesta' | 'sin_datos' | 'sin_ficha' | 'al_dia'
+  next_try: string | null
+}
+export interface FundUpdates {
+  start: string
+  end: string
+  expected_sn: string
+  calendar_calls: number
+  reported: number
+  counts: Record<string, number>
+  rows: FundUpdateRow[]
+  label: Record<string, string>
+  to_refresh: number
+  calls: number
+  retry_days: number
+  max_attempts: number
+}
+export interface FundNews {
+  exchange_code: string
+  code: string
+  name: string | null
+  n_periods: number
+  last_period: string
+  seen_at: string
+  statements: string[]
 }
 
 export interface FundDownloadBody {
@@ -1164,6 +1230,16 @@ export const api = {
   fundRefresh(items: string[]) {
     return request<{ job_id: string; n_companies: number; calls: number }>('/eodhd/fund/refresh', { method: 'POST', body: JSON.stringify({ items }) })
   },
+  fundUpdates(days: number, exchange: string) {
+    return request<FundUpdates>(`/eodhd/fund/updates?days=${days}${exchange ? `&exchange=${exchange}` : ''}`)
+  },
+  fundUpdatesRefresh(days: number, exchange: string, situations: string[]) {
+    return request<{ job_id: string; n_companies: number; calls: number }>('/eodhd/fund/updates/refresh', {
+      method: 'POST', body: JSON.stringify({ days, exchange: exchange || null, situations }) })
+  },
+  fundUpdatesNews(days: number) {
+    return request<FundNews[]>(`/eodhd/fund/updates/news?days=${days}`)
+  },
   fundGaps(exchange: string) {
     return request<FundGaps>(`/eodhd/fund/gaps?exchange=${encodeURIComponent(exchange)}`)
   },
@@ -1228,20 +1304,32 @@ export const api = {
   safpAliasRevoke(id: number) {
     return request<SafpAlias>(`/safp/acc/aliases/${id}/revoke`, { method: 'POST' })
   },
-  returnsSummary() {
-    return request<ReturnsSummary>('/returns/monthly/summary')
+  returnsSummary(fuente: ReturnsSource) {
+    return request<ReturnsSummary>(`/returns/monthly/summary?fuente=${fuente}`)
   },
-  returnsByNemo(nemo: string) {
-    return request<MonthlyReturn[]>(`/returns/monthly/by-nemo/${encodeURIComponent(nemo)}`)
+  returnsByNemo(nemo: string, fuente: ReturnsSource) {
+    return request<MonthlyReturn[]>(`/returns/monthly/by-nemo/${encodeURIComponent(nemo)}?fuente=${fuente}`)
   },
-  returnsByYear(year: number) {
-    return request<MonthlyReturn[]>(`/returns/monthly/by-year/${year}`)
+  returnsByYear(year: number, fuente: ReturnsSource) {
+    return request<MonthlyReturn[]>(`/returns/monthly/by-year/${year}?fuente=${fuente}`)
   },
-  returnsByMonth(mes: string) {
-    return request<MonthlyReturn[]>(`/returns/monthly/by-month/${mes}`)
+  returnsByMonth(mes: string, fuente: ReturnsSource) {
+    return request<MonthlyReturn[]>(`/returns/monthly/by-month/${mes}?fuente=${fuente}`)
   },
-  returnsExtremes(umbral: number, soloConCambios: boolean) {
-    return request<MonthlyReturn[]>(`/returns/monthly/extremes?umbral=${umbral}&solo_con_cambios=${soloConCambios}`)
+  returnsExtremes(umbral: number, soloConCambios: boolean, fuente: ReturnsSource) {
+    return request<MonthlyReturn[]>(`/returns/monthly/extremes?umbral=${umbral}&solo_con_cambios=${soloConCambios}&fuente=${fuente}`)
+  },
+  sourcesCompare(umbral: number) {
+    return request<SourcesCompare>(`/returns/sources/compare?umbral=${umbral}`)
+  },
+  sourcesNemo(nemo: string, umbral: number) {
+    return request<SourceNemo>(`/returns/sources/nemo/${encodeURIComponent(nemo)}?umbral=${umbral}`)
+  },
+  rightsIssues() {
+    return request<RightsIssue[]>('/returns/rights-issues')
+  },
+  setRightsValue(body: { nemo: string; fec_lim: string; descrip: string; valor_derecho: number | null; note: string | null }) {
+    return request<unknown>('/dividends/rights-terms', { method: 'PUT', body: JSON.stringify(body) })
   },
   returnsRebuild() {
     return request<{ job_id: string }>('/returns/monthly/rebuild', { method: 'POST' })

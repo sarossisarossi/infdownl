@@ -6,6 +6,9 @@ con los dividendos en efectivo reinvertidos, con los cambios de nombre y canjes 
 Mes m: último cierre ajustado de m / último cierre ajustado del mes anterior con datos − 1. El primer mes de
 cada serie no tiene retorno (no hay cierre previo). Los datos de origen no se modifican: la tabla se
 reconstruye completa con `rebuild`.
+
+Hay una serie por fuente de precio (columna `fuente`): `afp` es la descrita arriba (historia completa, con los
+precios promedio de SAFP); `boletin`, `eodhd` y `consolidada` parten en 2016 (ver `app.store.price_sources`).
 """
 from __future__ import annotations
 
@@ -49,30 +52,15 @@ def monthly_returns(rows: Iterable[dict]) -> list[dict]:
     return out
 
 
-def rebuild(db: Session, today: date | None = None) -> dict:
-    """Recalcula la tabla completa para todos los nemos ACC del parquet SAFP. Solo guarda meses cerrados
-    (anteriores al mes de `today`): el mes en curso aparece cuando termina. Devuelve un resumen."""
-    from app.extract.dividendos import normalize_nemo
-    from app.store import safp_prices
-    from app.models import SafpMonthlyReturn, Stock
-    from app.store.end_dates import never_moved
-    from app.store.investment_evolution import db_providers
-    from app.store.price_adjust import with_corporate_actions
-    from app.store.price_links import db_all_links
+FUENTES = ("afp", "boletin", "eodhd", "consolidada")
 
-    series = safp_prices.all_prices(db, "ACC")  # una sola lectura del parquet (con correcciones manuales)
-    events_for, _ = db_providers(db)
-    links = db_all_links(db)
-    by_norm = {normalize_nemo(n): n for n in series}
-    decorated = with_corporate_actions(
-        lambda n: series.get(n, []),
-        lambda n: events_for(n, date.min, None),
-        enlaces=lambda: links,
-        norm=normalize_nemo,
-        nombre=by_norm.get,
-    )
-    month_start = (today or date.today()).replace(day=1)
-    end_dates = {normalize_nemo(s.nemo): s.end_date for s in db.query(Stock).filter(Stock.end_date.isnot(None))}
+
+def _compute(series: dict[str, list[dict]], decorated, end_dates: dict, month_start: date) -> tuple[list, dict]:
+    """Retornos de una fuente. `decorated(nemo)` entrega (filas, eventos, empalmes). Devuelve (filas
+    (nemo, retorno), resumen)."""
+    from app.extract.dividendos import normalize_nemo
+    from app.store.end_dates import never_moved
+
     # Pasada 1: serie de cada nemo. Se guarda solo lo necesario para decidir (no las filas diarias).
     info, errors, no_move = {}, {}, []
     for nemo in sorted(series):
@@ -106,7 +94,6 @@ def rebuild(db: Session, today: date | None = None) -> dict:
     # Pasada 2: una serie por papel. Si un nemo continúa en un sucesor, se guarda bajo el nombre vigente; el
     # antiguo solo se omite si la serie vigente ya incluye su historia (cambio de nombre). Si no (fusión con
     # un sucesor que ya cotizaba), se guarda su tramo propio, hasta el canje.
-    now = datetime.utcnow()
     objs, superseded, own_only = [], {}, {}
     for nemo, i in info.items():
         rets = i["full"]
@@ -117,10 +104,75 @@ def rebuild(db: Session, today: date | None = None) -> dict:
                 continue
             own_only[nemo] = v
             rets = i["own"]
-        objs += [SafpMonthlyReturn(nemo=nemo, computed_at=now, **r) for r in rets]
+        objs += [(nemo, r) for r in rets]
+    return objs, {"reemplazados": superseded, "solo_propio": own_only, "sin_movimiento": no_move, "errores": errors}
+
+
+def rebuild(db: Session, today: date | None = None) -> dict:
+    """Recalcula la tabla completa, todas las fuentes, para los nemos ACC del parquet SAFP. Solo guarda meses
+    cerrados (anteriores al mes de `today`): el mes en curso aparece cuando termina. Devuelve el resumen de la
+    fuente `afp`, con las filas por fuente."""
+    from app.afp.rentabilidad import boletin_closes, eod_series
+    from app.extract.dividendos import normalize_nemo
+    from app.models import SafpMonthlyReturn, Stock
+    from app.store import price_sources as ps
+    from app.store import safp_prices
+    from app.store.investment_evolution import db_providers
+    from app.store.price_adjust import with_corporate_actions
+    from app.store.price_links import db_all_links
+
+    series = safp_prices.all_prices(db, "ACC")  # una sola lectura del parquet (con correcciones manuales)
+    events_for, _ = db_providers(db)
+    links = db_all_links(db)
+    by_norm = {normalize_nemo(n): n for n in series}
+    month_start = (today or date.today()).replace(day=1)
+    end_dates = {normalize_nemo(s.nemo): s.end_date for s in db.query(Stock).filter(Stock.end_date.isnot(None))}
+
+    def with_events(rows_by_nemo):
+        return with_corporate_actions(
+            lambda n: rows_by_nemo.get(n, []), lambda n: events_for(n, date.min, None),
+            enlaces=lambda: links, norm=normalize_nemo, nombre=by_norm.get)
+
+    def by_safp_name(serie):  # las fuentes de cierre, con el nombre del nemo SAFP
+        out = {}
+        for code, v in serie.items():
+            name = by_norm.get(normalize_nemo(code))
+            if name:
+                out[name] = v
+        return out
+
+    boletin = by_safp_name(boletin_closes(db))
+    eod_close = by_safp_name(eod_series(db, "close"))
+    eod_adj = by_safp_name(eod_series(db, "adjusted_close"))
+    days = ps.market_days(boletin, eod_close)
+
+    def event_dates(n):
+        return sorted(e["fec_lim"] for e in events_for(n, date.min, None) if e.get("kind") == "action")
+
+    bol_rows = {n: ps.filled(v, days) for n, v in boletin.items()}
+    eod_rows = {n: ps.adjusted(v) for n, v in eod_adj.items()}
+    mix_rows = {n: ps.consolidated(days, boletin.get(n), eod_close.get(n), series[n], event_dates(n))
+                for n in series}
+    sources = {
+        "afp": (series, with_events(series)),
+        "boletin": (bol_rows, with_events(bol_rows)),
+        "eodhd": (eod_rows, lambda n: (eod_rows[n], [], [])),
+        "consolidada": (mix_rows, with_events(mix_rows)),
+    }
+
+    now = datetime.utcnow()
+    objs, filas, summaries = [], {}, {}
+    for fuente in FUENTES:
+        rows_by_nemo, decorated = sources[fuente]
+        rets, summaries[fuente] = _compute({n: v for n, v in rows_by_nemo.items() if v}, decorated,
+                                           end_dates, month_start)
+        filas[fuente] = len(rets)
+        objs += [SafpMonthlyReturn(fuente=fuente, nemo=nemo, computed_at=now, **r) for nemo, r in rets]
     db.query(SafpMonthlyReturn).delete()
     db.bulk_save_objects(objs)
     db.commit()
-    return {"nemos": len({o.nemo for o in objs}), "filas": len(objs), "reemplazados": superseded,
-            "solo_propio": own_only, "sin_movimiento": no_move, "con_termino": len(end_dates), "errores": errors,
-            "ultimo_mes": max((o.mes for o in objs), default=None)}
+    afp = [o for o in objs if o.fuente == "afp"]
+    return {"nemos": len({o.nemo for o in afp}), "filas": len(afp), **summaries["afp"],
+            "con_termino": len(end_dates), "ultimo_mes": max((o.mes for o in afp), default=None),
+            "filas_por_fuente": filas,
+            "errores_otras": {f: s["errores"] for f, s in summaries.items() if f != "afp" and s["errores"]}}

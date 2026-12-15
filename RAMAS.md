@@ -6,7 +6,8 @@
 | `addbordedcases` | antigua | Extractor JSON en Python (`834a886`). |
 | `adddividend` | **cerrada el 2026-12-02**: funciona; no se toca salvo correcciones | Todo lo de abajo. |
 | `fundamental` | en curso (desde `adddividend`); commit `9ab8015` el 2026-12-04 | Descarga de los datos fundamentales de las compañías (EODHD). |
-| `afp` | **en curso** (desde `fundamental`, 2026-12-04) | Carteras AFP: consolidación de `chistAFP*` y consulta (fila de pestañas AFP). |
+| `afp` | **cerrada el 2026-12-15** (desde `fundamental`, 2026-12-04) | Carteras AFP: consolidación de `chistAFP*` y consulta (fila de pestañas AFP); fuentes de precio y emisiones de pago; Estados nuevos (fundamentales). |
+| `intraday` | **en curso** (desde `afp`, 2026-12-15) | Descarga de datos intradía de EODHD (EE. UU.) a Parquet en un disco aparte; fila de pestañas Intradía. |
 
 ## `adddividend`: qué incluye (hasta el 2026-12-02)
 
@@ -86,3 +87,18 @@ archivo; no se sigue modificando).
   API `/api/analisis/semanal/…`. VERSION del cálculo = 4. Tests en `app/tests/test_senal_semanal.py`.
 - Para volver a `fundamental`: `git switch fundamental`; los valores `afp_consolidate` y `afp_agregada` del enum de
   jobs quedan (no molestan).
+
+### `afp`, cierre 2026-12-15: lo agregado al final
+
+- Retornos por fuente de precio (`fuente` en `safp_monthly_return`: afp, boletín, eodhd, consolidada; migración
+  `d4a7b0e3f6c9`), pestaña Precios › Fuentes de precio (comparación, desglose del factor por día, Emisiones de pago).
+- Emisiones de pago ajustadas (valor n·máx(S − K, 0), valor a mano con nota en `valor_derecho`; migración `e5b8c1f4a7d0`).
+- EODHD › Estados nuevos (`app/store/fund_updates.py`, tabla `eodhd.fund_update_attempt`, migración `a6c2e9d4b8f1`,
+  copias con fecha en `data/raw/eodhd_fund/history/`).
+- Para volver a `fundamental` desde aquí hay que bajar tres migraciones: `alembic downgrade e3a7c9d1f5b8` (o la que
+  corresponda a esa rama) o restaurar un respaldo.
+
+## `intraday`
+
+Descarga de velas intradía de EODHD (1 min, 5 min y 1 hora; EE. UU.), guardadas en Parquet en un disco aparte
+(`/mnt/data/mdhub_intraday`, configurable). Plan y costos en `intraday_plan.md`.

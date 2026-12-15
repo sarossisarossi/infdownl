@@ -340,8 +340,8 @@ class AdjustingEvent(BaseModel):
     reason: str | None
     effective_from: date | None
     nemo: str
-    categoria: str  # accion | dividendo
-    monto: float | None  # dividendos: monto pagado por acción (CLP)
+    categoria: str  # accion | dividendo | emision
+    monto: float | None  # dividendos: monto pagado por acción (CLP); emisiones: valor del derecho por acción
     precio_cum: float | None  # dividendos: último cierre con derecho
     heredado_de: str | None = None  # evento guardado bajo otro nombre (renombre)
 

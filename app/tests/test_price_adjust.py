@@ -1,6 +1,8 @@
 from datetime import date, timedelta
 
-from app.store.price_adjust import adjusting_events, resolve_events, with_corporate_actions
+import pytest
+
+from app.store.price_adjust import adjusting_events, apply_adjustments, resolve_events, with_corporate_actions
 
 
 def series(start: date, prices: list[float]) -> list[dict]:
@@ -216,3 +218,56 @@ def test_spinoff_without_counterparty_prices_is_not_applied():
     src = {"PADRE": series(date(2020, 1, 1), [100, 100, 40])}
     _, events, _ = with_corporate_actions(lambda n: src[n], lambda n: [_spinoff(date(2020, 1, 2), "HIJA")], nombre=lambda n: n if n in src else None)("PADRE")
     assert not events[0]["applied"] and "sin precios de HIJA" in events[0]["reason"]
+
+
+def test_spinoff_on_rename_day_is_checked_against_spliced_series():
+    # Como ENERSIS → ENERSIS-AM (renombre) + ENERSIS-CH (división), el mismo día: el nombre viejo sigue
+    # publicado después a 100 (= 60 + 40), pero la serie empalmada ya es el nombre nuevo a 60
+    old = series(date(2020, 1, 1), [100, 100, 100, 100])
+    new = series(date(2020, 1, 3), [60, 61])
+    hija = series(date(2020, 1, 3), [40, 41])
+    link = {"pred": "OLD", "succ": "NEW", "fec_lim": date(2020, 1, 2), "ratio_new": 1.0, "ratio_old": 1.0,
+            "descrip": "alias", "rename": True}
+    ev = {"OLD": [_spinoff(date(2020, 1, 2), "HIJA"), _spinoff(date(2020, 1, 2), "NEW")], "NEW": [], "HIJA": []}
+    src = {"OLD": old, "NEW": new, "HIJA": hija}
+    rows, events, _ = with_corporate_actions(lambda n: src[n], lambda n: ev[n], enlaces=lambda: [link])("NEW")
+    aplicados = [e for e in events if e["applied"]]
+    assert len(aplicados) == 1 and aplicados[0]["counterparty"] == "HIJA"       # la parte NEW es la misma serie
+    assert abs(aplicados[0]["multiplier"] - 100 / 60) < 1e-9
+    assert abs(rows[1]["precio_ajustado"] - 60) < 1e-9                         # continua: sin caída el día del cambio
+
+
+def _rights(lim, pago, n, strike, **extra) -> dict:
+    return {"kind": "action", "action_type": "rights_issue", "fec_lim": lim, "fec_pago": pago,
+            "descrip": "EMIS PAGO", "n": n, "strike": strike, **extra}
+
+
+def _run_rights(prices, ev):
+    rows = series(date(2020, 1, 1), prices)
+    out = resolve_events(rows, adjusting_events([ev]))
+    return out[0], apply_adjustments(rows, out)
+
+
+def test_rights_value_is_booked_on_the_ex_date_in_total_return_only():
+    ev, rows = _run_rights([100, 90, 95, 110], _rights(date(2020, 1, 1), date(2020, 1, 4), 0.5, 80.0))
+    assert ev["applied"] and ev["monto"] == 15.0  # 0,5 × (110 − 80)
+    assert rows[1]["precio_ajustado_div"] / rows[0]["precio_ajustado_div"] == pytest.approx((90 + 15) / 100)
+    assert rows[0]["precio_ajustado"] == 100
+
+
+def test_rights_out_of_the_money_changes_nothing():
+    ev, rows = _run_rights([100, 90, 95, 70], _rights(date(2020, 1, 1), date(2020, 1, 4), 0.5, 80.0))
+    assert ev["applied"] and ev["monto"] == 0 and rows[0]["precio_ajustado_div"] == 100
+
+
+def test_absurd_rights_value_waits_for_a_manual_one():
+    base = _rights(date(2020, 1, 1), date(2020, 1, 4), 100.0, 10.0)
+    ev, rows = _run_rights([200, 35, 40, 29], base)
+    assert not ev["applied"] and "por revisar" in ev["reason"] and rows[0]["precio_ajustado_div"] == 200
+    ev, _ = _run_rights([200, 35, 40, 29], {**base, "valor_manual": 0.0})
+    assert ev["applied"] and ev["multiplier"] == 1
+
+
+def test_rights_without_price_at_the_end_of_the_option_is_not_applied():
+    ev, _ = _run_rights([100, 90], _rights(date(2020, 1, 1), date(2020, 2, 1), 0.5, 80.0))
+    assert not ev["applied"]

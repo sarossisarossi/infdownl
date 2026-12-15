@@ -286,13 +286,17 @@ _eodhd_fund_lock = threading.Lock()
 @register(JobType.eodhd_fund)
 def eodhd_fund(ctx: JobContext, exchange_code: str, codes: list[str] | None = None, scope: str | None = None,
                skip_downloaded: bool = True, include_preferred: bool = False, reserve: int = 10_000,
-               items: list[list[str]] | None = None, limit: int | None = None) -> None:
+               items: list[list[str]] | None = None, limit: int | None = None, history: bool = False,
+               targets: dict[str, str] | None = None) -> None:
     """Fundamentales EODHD (pestaña Descarga fundamentales): `codes` elegidos, todas las empresas `scope`
     (active | delisted | all) de la bolsa, o `items` [[bolsa, código], …] a refrescar aunque ya estén bajadas
     (las que reportaron entre fechas). `limit`: con `scope`, solo las N primeras pendientes; las vigentes van
     de más a menos transadas. Mismo código que scripts/eodhd_fund.py: respeta la cuota real
-    (deja `reserve` libres y espera la renovación), no repite lo hecho y carga a las tablas. Uno a la vez."""
+    (deja `reserve` libres y espera la renovación), no repite lo hecho y carga a las tablas. Uno a la vez.
+    `history`: además guarda una copia con fecha de cada ficha. `targets` {"CODE.EX": "AAAA-MM-DD"}: trimestre que se
+    esperaba de cada empresa; al terminar se anota el intento (pestaña Estados nuevos)."""
     import threading as _th
+    from datetime import date as _date, datetime as _dt, timezone as _tz
 
     from app.ingest import eodhd_fund as F
 
@@ -301,6 +305,7 @@ def eodhd_fund(ctx: JobContext, exchange_code: str, codes: list[str] | None = No
         return
     stop = _th.Event()
     params_items = bool(items)
+    started = _dt.now(_tz.utc)
     try:
         db = SessionLocal()
         try:
@@ -337,8 +342,22 @@ def eodhd_fund(ctx: JobContext, exchange_code: str, codes: list[str] | None = No
         w = _th.Thread(target=watch, daemon=True)
         w.start()
         st = F.run_fetch(SessionLocal, todo, log=ctx.log, stop=stop, reserve=reserve, progress=ctx.set_progress,
-                         progress_every=60)
+                         progress_every=60, history=history)
         ctx.log(f"fin: {st.line(None, reserve)}")
+        if targets:
+            from app.store import fund_updates as U
+
+            tg = {}
+            for k, v in targets.items():
+                code, ex = k.rsplit(".", 1)
+                tg[(ex, code)] = _date.fromisoformat(v)
+            db = SessionLocal()
+            try:
+                r = U.record_attempts(db, tg, started, str(ctx.job_id) if hasattr(ctx, "job_id") else None)
+            finally:
+                db.close()
+            ctx.log(f"trimestre nuevo: {r['got']} de {r['tried']} fichas ya lo traen; el resto se reintenta en "
+                    f"{U.RETRY_DAYS} días (hasta {U.MAX_ATTEMPTS} intentos)")
     finally:
         stop.set()
         _eodhd_fund_lock.release()

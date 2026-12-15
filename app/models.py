@@ -330,6 +330,7 @@ class RightsIssueTermsOverride(Base):
     strike_currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
     ratio_new: Mapped[float | None] = mapped_column(Float, nullable=True)
     ratio_old: Mapped[float | None] = mapped_column(Float, nullable=True)
+    valor_derecho: Mapped[float | None] = mapped_column(Float, nullable=True)  # CLP por acción antigua, a mano
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
@@ -360,6 +361,7 @@ class SafpMonthlyReturn(Base):
 
     __tablename__ = "safp_monthly_return"
 
+    fuente: Mapped[str] = mapped_column(String(16), primary_key=True, default="afp", server_default="afp")
     nemo: Mapped[str] = mapped_column(String(64), primary_key=True)
     mes: Mapped[date] = mapped_column(Date, primary_key=True)  # primer día del mes
     retorno_total: Mapped[float] = mapped_column(Float)  # precio_fin / precio_ini − 1
@@ -603,6 +605,22 @@ class EodhdFundDownload(Base):
     last_period: Mapped[date | None] = mapped_column(Date, nullable=True)
     next_retry_at: Mapped[datetime | None] = mapped_column(_TS, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class EodhdFundUpdateAttempt(Base):
+    """Cada vez que se pidió una ficha para conseguir un trimestre nuevo (pestaña Estados nuevos). `got`: el
+    resultado y el balance del trimestre `target_period` ya venían. Sirve para espaciar y limitar los reintentos."""
+
+    __tablename__ = "fund_update_attempt"
+    __table_args__ = {"schema": "eodhd"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    exchange_code: Mapped[str] = mapped_column(String(32), index=True)
+    code: Mapped[str] = mapped_column(String(64), index=True)
+    target_period: Mapped[date] = mapped_column(Date)
+    attempted_at: Mapped[datetime] = mapped_column(_TS)
+    got: Mapped[bool] = mapped_column(Boolean)
+    job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class EodhdFundGeneral(Base):

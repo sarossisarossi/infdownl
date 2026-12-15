@@ -21,9 +21,15 @@ salvo en splits grandes, donde se ubica mirando dónde saltó el precio (ver `re
   nueva el día ex (o el primero que tenga, hasta SPINOFF_MAX_DAYS después). Se trata como acción: entra
   en `precio_ajustado` y en `precio_ajustado_div`.
 
-Qué NO ajusta (a propósito): emisiones de pago (OSA), canjes por otra compañía, fusiones y
-dividendos "optativo" (efectivo o acciones), que se tratan como emisión de pago; requieren precios de ejercicio
-o de otra compañía.
+- Emisión de pago (`rights_issue`): el derecho vale V = n·máx(S − K, 0) por acción antigua, con n = acciones
+  nuevas por cada antigua, S el precio al término de la opción (`fec_pago`) y K el precio de ejercicio en CLP.
+  Se anota en la fecha ex: multiplicador (P_ex + V) / P_ex; entra solo en `precio_ajustado_div`. Un valor
+  anotado a mano (`valor_manual`) reemplaza la fórmula. Si V supera el último precio con derecho es absurdo
+  (p. ej. LTM 2022, acciones entregadas semanas después): no se aplica y queda por revisar. Las segundas
+  vueltas y remanentes no se suman.
+
+Qué NO ajusta (a propósito): canjes por otra compañía, fusiones y dividendos "optativo" (efectivo o acciones);
+requieren precios de ejercicio o de otra compañía.
 Eventos que no se pueden aplicar (ratio inválido, o un split sin salto visible en los precios) se listan
 con `applied=False` y un `reason`; no mueven el precio.
 """
@@ -39,6 +45,8 @@ SPINOFF = "spinoff"
 SPINOFF_MAX_DAYS = 30      # la sociedad nueva debe tener precio a más tardar estos días después de la fecha ex
 CASH_DIVIDENDS = ("provisorio", "definitivo", "adicional", "eventual", "reparto_capital")
 DIVIDEND_MAX_YIELD = 0.5   # D / P a partir del cual el dato se considera sospechoso
+RIGHTS = "rights_issue"
+RIGHTS_MAX_GAP = 30        # días máximos entre una fecha del evento y el precio que se usa
 
 
 def multiplier(ev: dict) -> float | None:
@@ -75,6 +83,13 @@ def adjusting_events(events: list[dict]) -> list[dict]:
                         "counterparty": cp, "applied": ok,
                         "reason": None if ok else "división sin contraparte o ratio"})
             continue
+        if ev.get("kind") == "action" and ev.get("action_type") == RIGHTS and "n" in ev:
+            why = ev.get("motivo")
+            out.append({**base, "action_type": RIGHTS, "categoria": "emision", "n": ev.get("n"),
+                        "strike": ev.get("strike"), "fec_pago": ev.get("fec_pago"),
+                        "valor_manual": ev.get("valor_manual"), "nota": ev.get("nota"),
+                        "applied": why is None, "reason": why})
+            continue
         if ev.get("kind") != "action" or ev.get("action_type") not in ADJUSTING:
             continue
         m = multiplier(ev)
@@ -92,7 +107,8 @@ WINDOW_BEFORE, WINDOW_AFTER = 3, 45   # días alrededor de fec_lim donde se busc
 
 
 def resolve_events(prices: list[dict], events: list[dict],
-                   precio_de: Callable[[str], list[dict] | None] | None = None) -> list[dict]:
+                   precio_de: Callable[[str], list[dict] | None] | None = None,
+                   empalmada: list[dict] | None = None) -> list[dict]:
     """Fija desde qué fecha el precio ya es "post-evento" (`effective_from`) y valida cada evento.
 
     - Liberadas y cambios chicos: no son detectables; el precio ex es el día siguiente a `fec_lim`.
@@ -100,9 +116,13 @@ def resolve_events(prices: list[dict], events: list[dict],
       (fines de semana, feriados, huecos en los datos); se toma el día cuyo retorno diario más se parece
       al esperado. Si ninguno se parece (p. ej. precio congelado) no se aplica y se explica.
     - Divisiones (spinoff): `precio_de(contraparte)` entrega los precios de la sociedad nueva (None si no
-      tiene o si es la misma serie). Fecha efectiva = primer día con precio después de `fec_lim`.
+      tiene o si es la misma serie). Fecha efectiva = primer día con precio después de `fec_lim`. Si se da
+      `empalmada` (la serie empalmada en acciones de este nombre), el precio con derecho y el ex salen de ella:
+      tras un cambio de nombre, el precio propio del nombre viejo puede seguir publicado (congelado o valorizado
+      como la suma de lo recibido) y haría rechazar la división del día del cambio.
     """
     series = [(p["fecha"], p["precio"]) for p in prices if p.get("precio")]
+    serie_div = [(p["fecha"], p["precio"]) for p in empalmada if p.get("precio")] if empalmada else series
     out = []
     for ev in events:
         ev = dict(ev)
@@ -121,7 +141,7 @@ def resolve_events(prices: list[dict], events: list[dict],
                     ev["effective_from"] = lim + timedelta(days=1)
         elif ev["applied"] and ev["action_type"] == SPINOFF:
             lim = ev["fec_lim"]
-            ex = next(((d, p) for d, p in series if d > lim), None)
+            ex = next(((d, p) for d, p in serie_div if d > lim), None)
             cp_rows = precio_de(ev["counterparty"]) if precio_de else None
             cp_rows = [r for r in (cp_rows or []) if r.get("precio")]
             if ex is None or (ex[0] - lim).days > SPINOFF_MAX_DAYS:
@@ -137,7 +157,7 @@ def resolve_events(prices: list[dict], events: list[dict],
                     r = ev["ratio_new"] / ev["ratio_old"]
                     s_val = r * first["precio"]
                     detalle = f"{r:g} {ev['counterparty']} × {first['precio']:,.2f} ({first['fecha'].isoformat()}) por acción"
-                    cum = [p for d, p in series if d <= lim]
+                    cum = [p for d, p in serie_div if d <= lim]
                     ev["monto"] = s_val
                     # el precio debe caer más o menos lo entregado: precio ex + lo recibido ≈ último precio con derecho
                     if cum and abs(math.log((ex[1] + s_val) / cum[-1])) >= JUMP_TOLERANCE:
@@ -148,6 +168,8 @@ def resolve_events(prices: list[dict], events: list[dict],
                         ev["multiplier"] = (ex[1] + s_val) / ex[1]
                         ev["effective_from"] = ex[0]
                         ev["reason"] = detalle
+        elif ev["applied"] and ev["categoria"] == "emision":
+            _resolve_rights(ev, series, serie_div)
         elif ev["applied"]:
             lim = ev["fec_lim"]
             if abs(math.log(ev["multiplier"])) <= BIG_LOG:
@@ -180,6 +202,41 @@ def resolve_events(prices: list[dict], events: list[dict],
                                     else "no se observa el salto de precio esperado (¿precio congelado?)")
         out.append(ev)
     return out
+
+
+def _resolve_rights(ev: dict, series: list, serie_div: list) -> None:
+    """Valor del derecho de una emisión de pago y su multiplicador (ver la cabecera del módulo)."""
+    def reject(why: str) -> None:
+        ev["applied"], ev["reason"] = False, why
+
+    lim, manual = ev["fec_lim"], ev.get("valor_manual")
+    ex = next(((d, p) for d, p in serie_div if d > lim), None)
+    cum = [(d, p) for d, p in serie_div if d <= lim]
+    if ex is None or not cum or (ex[0] - lim).days > RIGHTS_MAX_GAP or (lim - cum[-1][0]).days > RIGHTS_MAX_GAP:
+        return reject("sin precio de la acción alrededor de la fecha límite")
+    cum_price = cum[-1][1]
+    ev["precio_cum"] = cum_price
+    if manual is not None:
+        value = manual
+        detalle = f"valor anotado a mano {manual:,.4g} por acción" + (f": {ev['nota']}" if ev.get("nota") else "")
+    else:
+        term, n, k = ev.get("fec_pago"), ev.get("n"), ev.get("strike")
+        if term is None or term <= lim:
+            return reject("sin fecha de término de la opción")
+        if not series or series[-1][0] < term:
+            return reject("la opción todavía no tiene precio al término")
+        at = next(((d, p) for d, p in reversed(series) if d <= term), None)
+        if at is None or at[0] <= lim or (term - at[0]).days > RIGHTS_MAX_GAP:
+            return reject("sin precio de la acción al término de la opción")
+        value = n * max(at[1] - k, 0.0)
+        detalle = f"{n:.4g} × máx({at[1]:,.6g} − {k:,.6g}, 0) = {value:,.4g} por acción ({at[0].isoformat()})"
+        if value > cum_price:
+            ev["monto"] = value
+            return reject(f"por revisar: {detalle} vale más que la acción ({cum_price:,.6g})")
+    ev["monto"] = value
+    ev["multiplier"] = (ex[1] + value) / ex[1]
+    ev["effective_from"] = ex[0]
+    ev["reason"] = detalle
 
 
 def apply_adjustments(prices: list[dict], events: list[dict]) -> list[dict]:
@@ -294,9 +351,13 @@ def with_corporate_actions(
                 stack.append((other, (direction,)))
 
         combined, evs = [], []
+        for sg in segs.values():
+            combined += _scaled(sg["rows"], sg["name"], sg["scale"], sg["lo"], sg["hi"])
+        combined.sort(key=lambda r: r["fecha"])
         for key, sg in segs.items():
-            part = _scaled(sg["rows"], sg["name"], sg["scale"], sg["lo"], sg["hi"])
-            combined += part
+            # las divisiones se validan contra la serie empalmada, en acciones de este segmento (ver resolve_events)
+            empalmada = [{"fecha": r["fecha"], "precio": r["precio"] / sg["scale"]} for r in combined
+                         if r.get("precio")] if len(segs) > 1 else None
             raw = list(eventos(sg["name"]))
             heredado = None
             grupo = alias_group(norm(sg["name"]))
@@ -312,7 +373,7 @@ def with_corporate_actions(
                         if k not in visto:
                             visto.add(k)
                             raw.append(e)
-            elif sg.get("heredar") and not adjusting_events(raw):
+            elif sg.get("heredar") and not [e for e in adjusting_events(raw) if e["categoria"] != "emision"]:
                 # Renombre: el historial de eventos quedó guardado bajo el nombre nuevo (la bolsa lo lista
                 # así). Un antecesor sin eventos propios hereda los del sucesor anteriores al canje.
                 cur_key, lim = sg["heredar"]
@@ -325,13 +386,12 @@ def with_corporate_actions(
                 name = nombre(n)
                 return fuente(name) if name else None
 
-            own = resolve_events(sg["rows"], adjusting_events(raw), precio_de)
+            own = resolve_events(sg["rows"], adjusting_events(raw), precio_de, empalmada)
             for e in own:
                 e["heredado_de"] = heredado
                 lo, hi = sg["lo"], sg["hi"]
                 if (lo is None or e["fec_lim"] > lo) and (hi is None or e["fec_lim"] <= hi):
                     evs.append({**e, "nemo": sg["name"]})
-        combined.sort(key=lambda r: r["fecha"])
         evs.sort(key=lambda e: e["fec_lim"])
         # razón en el empalme: ~1 si el precio es continuo al cambiar de nombre
         empalmes = []

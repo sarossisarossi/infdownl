@@ -323,6 +323,29 @@ def write_raw(exchange_code: str, code: str, content: bytes, base: Path | None =
     return len(gz)
 
 
+def history_path(exchange_code: str, code: str, day: date, base: Path | None = None) -> Path:
+    """Copia con fecha de una ficha: history/{EXCH}/{CODE}/{AAAA-MM-DD}.json.gz (no pisa la anterior)."""
+    return (base or RAW_DIR) / "history" / exchange_code / quote(code, safe="-_.") / f"{day.isoformat()}.json.gz"
+
+
+def write_history(exchange_code: str, code: str, content: bytes, day: date, base: Path | None = None) -> int:
+    """Guarda la ficha completa con su fecha de descarga (atómico). Si ya hay una del mismo día, se reemplaza."""
+    p = history_path(exchange_code, code, day, base)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    gz = gzip.compress(content, 6)
+    tmp = p.with_name(f"{p.name}.tmp{os.getpid()}_{threading.get_ident()}")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(gz)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return len(gz)
+
+
 def read_raw(exchange_code: str, code: str, base: Path | None = None) -> dict:
     with gzip.open(raw_path(exchange_code, code, base), "rb") as f:
         return json.loads(f.read())
@@ -668,7 +691,7 @@ def run_fetch(db_factory: Callable[[], Session], items: list[tuple[str, str]], *
               progress_every: float = 300, session_factory: Callable[[], requests.Session] = requests.Session,
               guard: QuotaGuard | None = None, raw_base: Path | None = None,
               sleep: Callable[[float], None] = time.sleep,
-              progress: Callable[[int, int], None] | None = None) -> RunStats:
+              progress: Callable[[int, int], None] | None = None, history: bool = False) -> RunStats:
     """Descarga `items` (ya filtrados con `pending`). Cada empresa: cuota → ficha → raw atómico → registro →
     carga opcional. Con stop (Ctrl+C/SIGTERM) termina lo que está en vuelo y sale sin dejar nada a medias."""
     token = _token()
@@ -722,6 +745,8 @@ def run_fetch(db_factory: Callable[[], Session], items: list[tuple[str, str]], *
                 data = json.loads(res.content)
                 parsed = parse(data)
                 gz = write_raw(ex, code, res.content, raw_base)  # el archivo queda completo antes de marcar done
+                if history:  # además, una copia con la fecha de hoy: la ficha anterior no se pierde
+                    write_history(ex, code, res.content, now.date(), raw_base)
             db = db_factory()
             try:
                 record(db, ex, code, res, now, gz, parsed)

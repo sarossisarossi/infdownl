@@ -387,6 +387,72 @@ def fund_reported(start: date, end: date, include_preferred: bool = False, db: S
     return {"calendar_calls": F.calendar_calls(start, end), "reported": len(cal), "rows": rows}
 
 
+MAX_UPDATE_DAYS = 92
+
+
+def _updates(db: Session, days: int, exchange: str | None) -> dict:
+    from app.store import fund_updates as U
+
+    if days < 1 or days > MAX_UPDATE_DAYS:
+        raise HTTPException(400, f"días entre 1 y {MAX_UPDATE_DAYS}")
+    if exchange and exchange not in MARKETS:
+        raise HTTPException(400, "bolsa: US o SN")
+    try:
+        return U.build(db, days, exchange or None)
+    except F.EodhdError as e:
+        raise HTTPException(502, str(e))
+
+
+@router.get("/updates")
+def fund_updates(days: int = 7, exchange: str | None = None, db: Session = Depends(get_db)) -> dict:
+    """Estados nuevos: reportes de los últimos `days` días (calendario de EODHD, 1 llamada por 7 días) más las
+    chilenas sin calendario, con la situación de cada ficha (¿ya trae el trimestre?)."""
+    from app.store import fund_updates as U
+
+    out = _updates(db, days, exchange)
+    todo = [r for r in out["rows"] if r["situation"] in U.SELECTABLE]
+    out.update({"label": U.LABEL, "to_refresh": len(todo), "calls": len(todo) * F.COST,
+                "retry_days": U.RETRY_DAYS, "max_attempts": U.MAX_ATTEMPTS})
+    return out
+
+
+class FundUpdatesRefreshIn(BaseModel):
+    days: int = 7
+    exchange: str | None = None
+    situations: list[str] = ["por_bajar", "falta"]
+
+
+@router.post("/updates/refresh")
+def fund_updates_refresh(body: FundUpdatesRefreshIn, db: Session = Depends(get_db)):
+    """Vuelve a bajar las fichas que están `por_bajar` o `falta el trimestre` (10 llamadas cada una). Guarda además una
+    copia con fecha de cada ficha y anota el intento para espaciar los reintentos."""
+    from app.store import fund_updates as U
+
+    run = _running(db)
+    if run:
+        raise HTTPException(409, f"ya hay una descarga de fundamentales en curso (job {run.id})")
+    bad = [s for s in body.situations if s not in U.SELECTABLE]
+    if bad:
+        raise HTTPException(400, f"situaciones válidas: {', '.join(U.SELECTABLE)}")
+    out = _updates(db, body.days, body.exchange)
+    todo = [r for r in out["rows"] if r["situation"] in body.situations]
+    if not todo:
+        raise HTTPException(400, "no hay fichas por actualizar")
+    params = {"exchange_code": body.exchange or "US+SN", "items": [[r["exchange_code"], r["code"]] for r in todo],
+              "history": True,
+              "targets": {f"{r['code']}.{r['exchange_code']}": r["target_period"].isoformat() for r in todo}}
+    return {"job_id": str(submit_job(JobType.eodhd_fund, params)), "n_companies": len(todo),
+            "calls": len(todo) * F.COST}
+
+
+@router.get("/updates/news")
+def fund_updates_news(days: int = 7, db: Session = Depends(get_db)) -> list[dict]:
+    """Empresas que recibieron períodos nuevos en los últimos `days` días."""
+    from app.store import fund_updates as U
+
+    return U.news(db, max(1, min(days, 365)))
+
+
 class FundRefreshIn(BaseModel):
     items: list[str]  # "CODE.EX"
 

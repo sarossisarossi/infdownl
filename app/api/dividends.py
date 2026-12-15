@@ -886,13 +886,15 @@ class RightsTermsIn(BaseModel):
     strike_currency: str | None = None
     ratio_new: float | None = None
     ratio_old: float | None = None
+    valor_derecho: float | None = None  # si no viene en la petición, se conserva el anterior
     note: str | None = None
 
 
 def _terms_text(o) -> str:
     if o is None:
         return "sin override"
-    return f"ejercicio {o.strike_price} {o.strike_currency}; ratio {o.ratio_new} / {o.ratio_old}"
+    return (f"ejercicio {o.strike_price} {o.strike_currency}; ratio {o.ratio_new} / {o.ratio_old}; "
+            f"valor del derecho {o.valor_derecho}")
 
 
 @router.get("/dividends/rights-terms")
@@ -904,7 +906,7 @@ def list_rights_terms(nemo: str | None = None, db: Session = Depends(get_db)):
         q = q.filter(T.nemo == normalize_nemo(nemo))
     return [
         {"nemo": o.nemo, "fec_lim": o.fec_lim, "descrip_norm": o.descrip_norm, "strike_price": o.strike_price,
-         "strike_currency": o.strike_currency, "ratio_new": o.ratio_new, "ratio_old": o.ratio_old, "note": o.note}
+         "strike_currency": o.strike_currency, "ratio_new": o.ratio_new, "ratio_old": o.ratio_old, "valor_derecho": o.valor_derecho, "note": o.note}
         for o in q.order_by(T.nemo, T.fec_lim)
     ]
 
@@ -921,6 +923,8 @@ def set_rights_terms(body: RightsTermsIn, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="strike_currency is required with strike_price")
     if (body.ratio_new is None) != (body.ratio_old is None):
         raise HTTPException(status_code=400, detail="ratio_new and ratio_old go together")
+    if body.valor_derecho is not None and body.valor_derecho < 0:
+        raise HTTPException(status_code=400, detail="valor_derecho cannot be negative")
     nemo, norm = normalize_nemo(body.nemo), normalize_descrip(body.descrip)
     o = db.query(T).filter(T.nemo == nemo, T.fec_lim == body.fec_lim, T.descrip_norm == norm).one_or_none()
     old = _terms_text(o)
@@ -931,6 +935,8 @@ def set_rights_terms(body: RightsTermsIn, db: Session = Depends(get_db)):
     o.strike_price = body.strike_price
     o.strike_currency = body.strike_currency.strip().upper() if body.strike_currency else None
     o.ratio_new, o.ratio_old = body.ratio_new, body.ratio_old
+    if "valor_derecho" in body.model_fields_set:
+        o.valor_derecho = body.valor_derecho
     o.note = body.note
     o.updated_at = now
     db.add(DividendChangeLog(
@@ -940,7 +946,8 @@ def set_rights_terms(body: RightsTermsIn, db: Session = Depends(get_db)):
     ))
     db.commit()
     return {"nemo": nemo, "fec_lim": body.fec_lim, "descrip_norm": norm, "strike_price": o.strike_price,
-            "strike_currency": o.strike_currency, "ratio_new": o.ratio_new, "ratio_old": o.ratio_old}
+            "strike_currency": o.strike_currency, "ratio_new": o.ratio_new, "ratio_old": o.ratio_old,
+            "valor_derecho": o.valor_derecho}
 
 
 class CorporateActionLeg(BaseModel):
