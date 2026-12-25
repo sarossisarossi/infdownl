@@ -3,7 +3,6 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
-    JSON,
     BigInteger,
     Boolean,
     Date,
@@ -12,6 +11,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -48,6 +48,10 @@ class JobType(str, enum.Enum):
     eodhd_div = "eodhd_div"
     eodhd_bulk = "eodhd_bulk"
     eodhd_fund = "eodhd_fund"
+    intraday = "intraday"
+    intraday_quality = "intraday_quality"
+    options_snapshot = "options_snapshot"
+    automation = "automation"
     afp_consolidate = "afp_consolidate"
     afp_agregada = "afp_agregada"
     analisis_monto = "analisis_monto"
@@ -623,6 +627,51 @@ class EodhdFundUpdateAttempt(Base):
     job_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
+class EodhdIntradayWindow(Base):
+    """Ventana de velas intradía ya pedida a EODHD (una consulta = 5 llamadas, traiga datos o no). `from_date` es el
+    inicio de la ventana fija (grilla de 120/600/7200 días); `req_to` hasta qué día se pidió (la última ventana
+    queda abierta y se vuelve a pedir cuando hay días nuevos). status: done | empty | error. Nada se borra."""
+
+    __tablename__ = "intraday_window"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    interval: Mapped[str] = mapped_column(String(4), primary_key=True)  # 1m | 5m | 1h
+    from_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    to_date: Mapped[date] = mapped_column(Date)  # fin de la ventana de la grilla
+    req_to: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(8), index=True)
+    n_rows: Mapped[int] = mapped_column(Integer, default=0)
+    calls: Mapped[int] = mapped_column(Integer, default=0)  # llamadas gastadas en esta ventana (acumulado)
+    fetched_at: Mapped[datetime] = mapped_column(_TS)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class EodhdIntradayAnomaly(Base):
+    """Salto sospechoso en las velas intradía guardadas (ver app/ingest/intraday_quality.py). Se registra, no se corrige:
+    las velas quedan como llegaron. `status`: nuevo | reportado | descartado; `note`: lo que anota el usuario."""
+
+    __tablename__ = "intraday_anomaly"
+    __table_args__ = {"schema": "eodhd"}
+
+    exchange_code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    interval: Mapped[str] = mapped_column(String(4), primary_key=True)
+    ts: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # segundos UTC de la vela
+    day: Mapped[date] = mapped_column(Date, index=True)  # día en Nueva York
+    kind: Mapped[str] = mapped_column(String(16), index=True)  # fuera_de_escala | pico | salto_nivel
+    session: Mapped[str] = mapped_column(String(8))  # pre | regular | post
+    ret: Mapped[float] = mapped_column(Float)  # log-retorno respecto de la vela anterior
+    price_prev: Mapped[float] = mapped_column(Float)
+    price: Mapped[float] = mapped_column(Float)
+    eod_close: Mapped[float | None] = mapped_column(Float, nullable=True)  # cierre diario de ese día (sin ajustar)
+    volume: Mapped[int] = mapped_column(BigInteger, default=0)
+    detected_at: Mapped[datetime] = mapped_column(_TS)
+    status: Mapped[str] = mapped_column(String(12), default="nuevo", index=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class EodhdFundGeneral(Base):
     """Sección General de la ficha (lo que no está en eodhd.symbol). El resto de General va en `data`."""
 
@@ -769,3 +818,54 @@ class EodhdFundSnapshot(Base):
     earnings_trend: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     fetched_at: Mapped[datetime] = mapped_column(_TS)  # = fund_download.ok_at del archivo cargado
     loaded_at: Mapped[datetime] = mapped_column(_TS)
+
+
+class OptionSnapshot(Base):
+    """Foto de la cadena de opciones de un símbolo en un día (ver app/ingest/options_yahoo.py). No se pisa ni se borra.
+    source: yahoo (cadena completa) | yahoo_hist (reconstruida: solo contratos transados y aún listados)."""
+
+    __tablename__ = "option_snapshot"
+    __table_args__ = (UniqueConstraint("trade_date", "symbol", "source", name="uq_option_snapshot"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    trade_date: Mapped[date] = mapped_column(Date)
+    symbol: Mapped[str] = mapped_column(String(16))
+    source: Mapped[str] = mapped_column(String(16))
+    underlying_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    n_contracts: Mapped[int] = mapped_column(Integer)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class OptionQuote(Base):
+    __tablename__ = "option_quote"
+
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("option_snapshot.id"), primary_key=True)
+    contract: Mapped[str] = mapped_column(String(32), primary_key=True)
+    expiration: Mapped[date] = mapped_column(Date)
+    type: Mapped[str] = mapped_column(String(1))  # C | P
+    strike: Mapped[float] = mapped_column(Float)
+    open: Mapped[float | None] = mapped_column(Float, nullable=True)
+    high: Mapped[float | None] = mapped_column(Float, nullable=True)
+    low: Mapped[float | None] = mapped_column(Float, nullable=True)
+    last: Mapped[float | None] = mapped_column(Float, nullable=True)
+    bid: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ask: Mapped[float | None] = mapped_column(Float, nullable=True)
+    iv: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volume: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    open_interest: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    last_trade_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AutomationTask(Base):
+    """Configuración de una descarga automática (ver app/jobs/automation.py). `days`: «*» o días en inglés separados
+    por coma (mon,tue,...). La hora es de Chile (America/Santiago)."""
+
+    __tablename__ = "automation_task"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    hour: Mapped[int] = mapped_column(Integer)
+    minute: Mapped[int] = mapped_column(Integer)
+    days: Mapped[str] = mapped_column(String(32))
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)

@@ -349,4 +349,27 @@ nada, guardar historial**.
   3 días. Sin commit; la pestaña no se vio en el navegador (extensión desconectada).
   Pendiente: programarlo cada semana (hoy es manual); OTC fuera salvo calendario; el bloque viejo «Actualizar las
   que reportaron» de Descarga fundamentales sigue ahí (se puede quitar).
+- Hecho (2026-12-15, rama `intraday`): fila de pestañas **Intradía** (Descarga, Cobertura, Ver): `app/ingest/eodhd_intraday.py`,
+  `app/api/intraday.py`, job `intraday`, tabla `eodhd.intraday_window` (migraciones `b7d3f1a5c9e2`, `c8e4a2b6d0f3`),
+  Parquet en `/mnt/data/mdhub_intraday`. Piloto: 50 tickers, 1 año, 1.000 llamadas, 60 MB (ver `intraday_plan.md`).
+  **Falta pedir el OK del usuario para la descarga grande** (~564.000 llamadas, ~6 días de cuota). Pendiente: deslistadas,
+  programar la actualización cada ~4 meses, ver la pantalla en el navegador (extensión desconectada).
+- Hecho (2026-12-16, rama `intraday`): tope diario de llamadas intradía (50.000 por día GMT, `INTRADAY_DAILY_CAP` o campo en
+  Descarga) y filtro de liquidez editable; pestaña **Intradía › Calidad datos** (paso 1: detectar y mostrar saltos con el día
+  anterior, el del salto y el siguiente): `app/ingest/intraday_quality.py`, `app/api/intraday_quality.py`, job
+  `intraday_quality`, tabla `eodhd.intraday_anomaly` (migraciones `d9f5b3c7e1a4`, `e0a6c4d8f2b5`). Plan de normalización en
+  `intraday_plan.md`. Pendiente: revisar muestras a mano, fijar umbrales, lectura limpia, exportar CSV para EODHD, saltos entre
+  días (splits), velas faltantes/duplicadas y volumen de velas vs diario (suma ~2× en algunos días). El usuario lanzó desde la
+  web la descarga de >US$300 M/día (1m, 5 años); sigue en curso.
 - UF solo hay desde 2025 (EODHD CLFCLP): emisiones en UF anteriores quedan sin ajustar.
+
+## Opciones y automatización (2026-12-25, rama intraday)
+
+- Hecho: tablas `option_snapshot`/`option_quote`, job `options_snapshot`, API `/api/options`, pestañas Opciones (Resumen,
+  Cadena con exportar CSV, Probabilidad). La captura diaria de las 15:45 de Nueva York corre sola (confirmada del 21 al 24-dic,
+  12 símbolos, ~20 mil contratos). Datos del 18-11, 11-12, 15-12 y 20-11 reconstruidos; 15-12 y 20-11 son ruidosos.
+- Hecho: página Configuración (`automation_task`, job `automation`, `/api/automation`) con bulk US/SN, Monedas e índices y
+  Estados nuevos (jueves), todos a las 05:45 de Chile, con historial y log. Confirmado el 24-12: las tres corrieron sin errores.
+- Pendiente: revisar en el navegador las pantallas de Opciones, Probabilidad y Configuración (solo se probó API y `tsc`);
+  la densidad de fechas reconstruidas es poco confiable; exportar todos los vencimientos en un CSV; 3 pruebas antiguas fallan
+  (`test_extract_dividendos` x2, `test_manual_entry_api`), ajenas a este trabajo.

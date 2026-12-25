@@ -950,3 +950,68 @@ Glosas repetidas: el XML no tiene jerarquía, así que la misma glosa puede apar
 financieras y en empresas; DERIVADOS nacional y extranjero). Se les agrega el contexto entre paréntesis, el grupo
 (`SWAP NACIONAL DE MONEDA › BANCO X`), la unidad (`BCS · UF`) o el nemotécnico, siempre igual en todos los meses
 para que la serie no se corte. La primera consulta de un cuadro tarda 1 a 4 s; después queda en memoria.
+
+## Intradía (velas de EODHD, EE. UU.)
+
+Nueva fila de pestañas **Intradía**. Plan, costos y piloto en `intraday_plan.md`.
+
+- **Descarga:** se elige qué bajar (líquidas en 1 min, poco transadas en 5 min, todas en 1 hora, o tickers a mano), las
+  fechas y un tope de tickers. **1. Calcular costo** muestra tickers, ventanas, llamadas, días de cuota y GB estimados
+  sin gastar nada, y cuántas ventanas ya bajadas no se repiten (y cuántas llamadas se ahorran). El filtro de liquidez
+  (transado mínimo y máximo en US$ millones/día) es editable en cada grupo; **2. Descargar** pide confirmación. Cada consulta cuesta 5 llamadas y trae una ventana fija (1 min:
+  120 días; 5 min: 600; 1 h: 7.200), así que se pide la más larga y no se repite lo ya bajado. Deja 10.000 llamadas
+  libres cada día y, si se acaba la cuota, espera a la renovación y sigue. **Tope diario propio:** por omisión 50.000
+  llamadas intradía por día GMT (campo «Tope de llamadas por día»; 0 = sin tope; el valor por omisión se cambia con
+  `INTRADAY_DAILY_CAP` en `.env`). Cuenta también lo gastado antes hoy; al llegar al tope espera a las 00:02 GMT y sigue
+  (con 50.000/día, la descarga grande de ~564.000 llamadas toma ~11 días). Se puede detener. Un solo job a la vez.
+- **Calidad datos (paso 1):** revisa lo ya descargado y registra los **saltos** de más de 5 % entre dos velas seguidas
+  del mismo día (tabla `eodhd.intraday_anomaly`). «Revisar» lee las velas guardadas (sin gastar cuota ni tocarlas); se
+  puede limitar a unos tickers, a un tope o a una fecha. Cada salto es de un tipo: **fuera de escala** (precio a más de 30 %
+  del cierre diario de ese día: error casi seguro), **pico** (se deshace en la vela siguiente) o **salto de nivel**. La tabla
+  se filtra por tipo, sesión (pre, regular, post), estado y ticker. Al elegir una fila salen tres gráficos: el día anterior,
+  el día del salto y el siguiente, con el salto marcado, el cierre diario, la sesión regular y el volumen. Se puede marcar
+  **reportado** o **descartado (es real)** y dejar una nota. Las velas no se modifican; el plan de normalización está en
+  `intraday_plan.md`.
+- **Cobertura:** por ticker, ventanas con datos, vacías y con error, velas y rango. «Con error» se vuelve a pedir en la
+  próxima descarga. Clic en un ticker lo abre en Ver.
+- **Ver:** velas de un ticker (hora UTC), con volumen. «Mostrar» agrega a 5 min, 15 min, 1 h o 1 día sin gastar cuota;
+  en automático agrega hasta que quepan 1.500 velas. «Ajustar por splits» usa `eodhd.split` (EODHD entrega el intradía
+  sin ajustar).
+- **Dónde se guarda:** `/mnt/data/mdhub_intraday/{intervalo}/{TICKER}/{año}.parquet` (cambiar con `INTRADAY_DIR`). En
+  Postgres solo queda `eodhd.intraday_window` (qué ventanas se pidieron).
+
+## Opciones (SPY y sectores del S&P)
+
+Fotos diarias de las cadenas de opciones de SPY y los 11 ETF sectoriales, desde Yahoo (el plan EODHD no las incluye).
+
+- **Resumen**: una fila por símbolo con volumen, open interest, put/call e IV, comparados contra otra fecha guardada.
+- **Cadena**: un vencimiento, con gráfico por strike (open interest, volumen, precio o IV) y la tabla calls | strike | puts.
+- **Tomar foto ahora** guarda la del último día hábil; con el mercado abierto solo desde 20 minutos antes del cierre.
+- La captura diaria (15:45 de Nueva York) está encendida (`options_auto`); requiere la app encendida. Si estaba
+  apagada a esa hora, se recupera al arrancar, mientras no haya abierto la sesión siguiente.
+- Las fechas marcadas **parcial** se reconstruyeron: solo contratos transados y aún listados, sin OI, bid/ask ni IV.
+- Carga de CSV de una descarga manual: `app.ingest.options_yahoo.load_files(db, carpeta)`.
+- **Exportar CSV** (en Cadena, junto al precio): todos los strikes del vencimiento y la fecha elegidos, con calls | strike |
+  puts (open interest, volumen, IV, bid, ask, último). Si hay una fecha en «Comparar con», agrega las mismas columnas con
+  sufijo `_cmp`. Separador `;`, coma decimal y BOM (como Monedas e índices); el enlace admite `sep=,` para punto decimal.
+  La IV queda en blanco donde no hay bid/ask, porque la de Yahoo ahí no sirve.
+- **Probabilidad**: cómo el mercado ve el futuro del subyacente, a partir de las opciones de un vencimiento (densidad
+  neutral al riesgo, método Breeden-Litzenberger). Superpone la densidad de varias fechas (por defecto la última, hace 7 días
+  y hace 1 mes) y muestra, con deltas contra «hoy»: rango de ±1σ, percentiles, probabilidad de caer más de 2 %, 5 % o 10 %
+  y de subir más de 2 %, 5 % o 10 %, y asimetría. Las fechas reconstruidas (parcial) usan precios del último trade y pocos
+  strikes: sirven de referencia, pero son más ruidosas.
+- Reconstruir días pasados: `app.ingest.options_yahoo.backfill_hist(db, días, símbolos)` arma una foto `yahoo_hist` con el
+  historial diario de los contratos que Yahoo aún lista. Nunca pisa una foto `yahoo`.
+
+## Configuración (descargas automáticas)
+
+Botón **⚙ Configuración** arriba a la derecha. Todas las horas son de Chile (America/Santiago) y siguen el cambio de hora.
+
+- **Descarga bulk diaria (US y SN)**: precios, dividendos y splits por día; salta lo ya descargado, usa el calendario de
+  feriados de cada bolsa y recupera hasta las últimas N sesiones pendientes. Costo: 100 llamadas por consulta.
+- **Monedas e índices**: vuelve a bajar las series fijas y todo FOREX/INDX que ya esté en la base (~46 llamadas).
+- **Estados nuevos (fundamentales)**: por defecto solo los jueves; empresas que reportaron en los últimos 7 días.
+- Por tarea: encender/apagar, hora, días, parámetros, **Guardar** y **Ejecutar ahora** (muestra antes el costo en llamadas
+  y pide confirmar).
+- Por defecto las tres corren a las 05:45. Si la app estaba apagada, al arrancar recupera lo que tocaba (hasta 3 días atrás).
+- **Historial**: cada corrida con hora, estado, resumen y el log completo desplegable; se actualiza solo cada 10 s.

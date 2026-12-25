@@ -17,9 +17,15 @@ import { EodhdFundPage } from './pages/EodhdFundPage'
 import { EodhdMercadoPage } from './pages/EodhdMercadoPage'
 import { AnalisisMontoPage } from './pages/AnalisisMontoPage'
 import { AnalisisSemanalPage } from './pages/AnalisisSemanalPage'
+import { AutomatizacionPage } from './pages/AutomatizacionPage'
+import { OpcionesPage } from './pages/OpcionesPage'
 import { MercadoVerPage } from './pages/MercadoVerPage'
 import { EodhdFundDownloadPage } from './pages/EodhdFundDownloadPage'
 import { EodhdFundUpdatesPage } from './pages/EodhdFundUpdatesPage'
+import { IntradayCoveragePage } from './pages/IntradayCoveragePage'
+import { IntradayQualityPage } from './pages/IntradayQualityPage'
+import { IntradayDownloadPage } from './pages/IntradayDownloadPage'
+import { IntradayViewPage } from './pages/IntradayViewPage'
 import { InvestmentEvolutionPage } from './pages/InvestmentEvolutionPage'
 import { ManualEntryPage } from './pages/ManualEntryPage'
 import { JobsPage } from './pages/JobsPage'
@@ -35,7 +41,7 @@ import { SafpPage } from './pages/SafpPage'
 import { RunPage } from './pages/RunPage'
 import { StockPage } from './pages/StockPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_sources' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund_nuevos' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'afp_rent_diaria' | 'afp_rent_cierre' | 'afp_rent_diaria_cierre' | 'analisis_monto' | 'analisis_semanal' | 'mercado_ver'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_sources' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund_nuevos' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'afp_rent_diaria' | 'afp_rent_cierre' | 'afp_rent_diaria_cierre' | 'analisis_monto' | 'analisis_semanal' | 'mercado_ver' | 'intraday_descarga' | 'intraday_cobertura' | 'intraday_ver' | 'intraday_calidad' | 'opc_resumen' | 'opc_cadena' | 'opc_prob' | 'config'
 
 // Cinco filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD; carteras AFP; análisis.
 const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
@@ -76,6 +82,23 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'eodhd_fund_descarga', label: 'Descarga fundamentales' },
       { id: 'eodhd_fund_nuevos', label: 'Estados nuevos' },
       { id: 'eodhd_fund', label: 'Ver fundamentales' },
+    ],
+  },
+  {
+    title: 'Intradía',
+    tabs: [
+      { id: 'intraday_descarga', label: 'Descarga' },
+      { id: 'intraday_cobertura', label: 'Cobertura' },
+      { id: 'intraday_ver', label: 'Ver' },
+      { id: 'intraday_calidad', label: 'Calidad datos' },
+    ],
+  },
+  {
+    title: 'Opciones',
+    tabs: [
+      { id: 'opc_resumen', label: 'Resumen' },
+      { id: 'opc_cadena', label: 'Cadena' },
+      { id: 'opc_prob', label: 'Probabilidad' },
     ],
   },
   {
@@ -130,10 +153,17 @@ function App() {
   const busy = useBusy()
   const [tab, setTab] = useState<Tab>('run')
   const [focusNemo, setFocusNemo] = useState<string | undefined>()
+  const [intradayView, setIntradayView] = useState<{ code: string; interval: string } | null>(null)
+
+  const [optSymbol, setOptSymbol] = useState('SPY')
 
   return (
     <>
-      <h1>mdhub</h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <h1>mdhub</h1>
+        <button className={tab === 'config' ? 'active' : ''} onClick={() => setTab('config')}
+          title="Descargas automáticas de EODHD">⚙ Configuración</button>
+      </div>
       {busy && <div className="busy-indicator" title="Esperando respuesta del servidor"><span className="spinner" /> cargando…</div>}
       <nav className="tabs">
         {TAB_ROWS.map((row) => (
@@ -149,12 +179,21 @@ function App() {
       </nav>
 
       {tab === 'run' && <RunPage />}
+      {tab === 'config' && <AutomatizacionPage />}
+      {(tab === 'opc_resumen' || tab === 'opc_cadena' || tab === 'opc_prob') && (
+        <OpcionesPage view={tab === 'opc_resumen' ? 'resumen' : tab === 'opc_cadena' ? 'cadena' : 'prob'} symbol={optSymbol}
+          onOpen={(s) => { setOptSymbol(s); setTab('opc_cadena') }} />
+      )}
       {tab === 'eodhd' && <EodhdPage />}
       {tab === 'eodhd_descarga' && <EodhdDownloadPage key="eod" kind="eod" />}
       {tab === 'eodhd_dividendos' && <EodhdDownloadPage key="div" kind="div" />}
       {tab === 'eodhd_bulk' && <EodhdBulkPage />}
       {tab === 'eodhd_fund_descarga' && <EodhdFundDownloadPage />}
       {tab === 'eodhd_fund_nuevos' && <EodhdFundUpdatesPage />}
+      {tab === 'intraday_descarga' && <IntradayDownloadPage />}
+      {tab === 'intraday_cobertura' && <IntradayCoveragePage onView={(code, iv) => { setIntradayView({ code, interval: iv }); setTab('intraday_ver') }} />}
+      {tab === 'intraday_ver' && <IntradayViewPage initial={intradayView} />}
+      {tab === 'intraday_calidad' && <IntradayQualityPage onView={(code, iv) => { setIntradayView({ code, interval: iv }); setTab('intraday_ver') }} />}
       {tab === 'eodhd_fund' && <EodhdFundPage />}
       {tab === 'eodhd_mercado' && <EodhdMercadoPage onVer={(k) => { localStorage.setItem('mdhub.mercado.ver', k); setTab('mercado_ver') }} />}
       {tab === 'mercado_ver' && <MercadoVerPage />}

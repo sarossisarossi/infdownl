@@ -7,7 +7,7 @@ export type JobType =
   | 'backfill_filesbb'
   | 'load_dividendos'
   | 'safp_download'
-  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk' | 'eodhd_fund' | 'afp_consolidate' | 'afp_agregada' | 'analisis_monto'
+  | 'monthly_returns' | 'eodhd_eod' | 'eodhd_div' | 'eodhd_bulk' | 'options_snapshot' | 'automation' | 'eodhd_fund' | 'afp_consolidate' | 'afp_agregada' | 'analisis_monto'
 export type JobStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 
 export interface Document {
@@ -720,6 +720,83 @@ export interface FundNews {
   statements: string[]
 }
 
+export interface IntradayAnomaly {
+  code: string; interval: string; ts: number; day: string; kind: 'fuera_de_escala' | 'pico' | 'salto_nivel'
+  session: 'pre' | 'regular' | 'post'; ret: number; price_prev: number; price: number; eod_close: number | null
+  volume: number; status: 'nuevo' | 'reportado' | 'descartado'; note: string | null
+}
+export interface IntradayQualitySummary { total: number; tickers: number; rows: { kind: string; session: string; status: string; n: number }[] }
+export interface IntradayQualityDay {
+  day: string; role: 'anterior' | 'salto' | 'siguiente'; n: number; t: number[]; minute: number[]; c: number[]; h: number[]; l: number[]; v: number[]
+  eod_close: number | null; eod_volume: number | null; volume_1m: number
+  anomalies: { ts: number; kind: string; ret: number; status: string }[]
+}
+export interface IntradayQualityContext { code: string; interval: string; ts: number; day: string; days: IntradayQualityDay[] }
+export type IntradayInterval = '1m' | '5m' | '1h'
+export interface IntradayStatus {
+  dir: string
+  disk_free_gb: number
+  disk_total_gb: number
+  windows: { interval: string; status: string; windows: number; rows: number; tickers: number; calls: number; last: string | null }[]
+  quota: { remaining?: number; daily_limit?: number; used?: number; next_reset?: string; error?: string } | null
+  groups: Record<string, { interval: IntradayInterval; min_liq: number; max_liq: number | null }>
+  cost: number
+  spans: Record<string, number>
+  daily_cap: number
+  used_today: number
+}
+export interface IntradayPlanBody {
+  interval: IntradayInterval
+  start?: string | null
+  end?: string | null
+  min_liq: number
+  max_liq?: number | null
+  codes?: string[] | null
+  limit_tickers?: number | null
+  daily_cap?: number | null
+}
+export interface IntradayPlan {
+  interval: string
+  start: string
+  end: string
+  tickers: number
+  windows: number
+  calls: number
+  est_gb: number
+  universe: number
+  last_closed: string
+  days_of_quota: number | null
+  daily_cap?: number
+  skipped_windows: number
+  saved_calls: number
+  remaining: number | null
+}
+export interface IntradayCoverageRow {
+  code: string
+  done: number
+  empty: number
+  error: number
+  rows: number
+  first: string | null
+  last: string | null
+  fetched_at: string | null
+  error_text: string | null
+}
+export interface IntradaySeries {
+  code: string
+  interval: string
+  shown: string
+  adjusted: boolean
+  intervals: string[]
+  n: number
+  t: number[]
+  o: number[]
+  h: number[]
+  l: number[]
+  c: number[]
+  v: number[]
+}
+
 export interface FundDownloadBody {
   exchange_code: string
   codes?: string[]
@@ -1240,6 +1317,50 @@ export const api = {
   fundUpdatesNews(days: number) {
     return request<FundNews[]>(`/eodhd/fund/updates/news?days=${days}`)
   },
+  intradayStatus() {
+    return request<IntradayStatus>('/intraday/status')
+  },
+  intradayPlan(body: IntradayPlanBody) {
+    return request<IntradayPlan>('/intraday/plan', { method: 'POST', body: JSON.stringify(body) })
+  },
+  intradayDownload(body: IntradayPlanBody) {
+    return request<{ job_id: string; windows: number; tickers: number; calls: number }>('/intraday/download', { method: 'POST', body: JSON.stringify(body) })
+  },
+  intradayCancel(jobId: string) {
+    return request<{ ok: boolean }>(`/intraday/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
+  },
+  intradayCurrentJob() {
+    return request<{ job_id: string | null }>('/intraday/current-job')
+  },
+  intradayCoverage(interval: string, q: string, problem: string, offset: number) {
+    return request<{ total: number; rows: IntradayCoverageRow[] }>(
+      `/intraday/coverage?interval=${interval}&q=${encodeURIComponent(q)}&problem=${problem}&limit=200&offset=${offset}`)
+  },
+  intradayQualityScan(body: { interval: string; codes: string[] | null; limit: number | null; start: string | null; jump: number; off: number }) {
+    return request<{ job_id: string }>('/intraday/quality/scan', { method: 'POST', body: JSON.stringify(body) })
+  },
+  intradayQualityCancel(jobId: string) {
+    return request<{ ok: boolean }>(`/intraday/quality/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
+  },
+  intradayQualityCurrentJob() {
+    return request<{ job_id: string | null }>('/intraday/quality/current-job')
+  },
+  intradayQualitySummary() {
+    return request<IntradayQualitySummary>('/intraday/quality/summary')
+  },
+  intradayQualityList(q: Record<string, string | number>) {
+    const qs = Object.entries(q).filter(([, v]) => v !== '' && v !== 0).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&')
+    return request<{ total: number; rows: IntradayAnomaly[] }>(`/intraday/quality/list?${qs}`)
+  },
+  intradayQualityContext(code: string, ts: number, interval: string) {
+    return request<IntradayQualityContext>(`/intraday/quality/context?code=${encodeURIComponent(code)}&ts=${ts}&interval=${interval}`)
+  },
+  intradayQualityStatus(body: { code: string; interval: string; ts: number; status: string; note: string | null }) {
+    return request<{ ok: boolean }>('/intraday/quality/status', { method: 'POST', body: JSON.stringify(body) })
+  },
+  intradaySeries(p: { code: string; interval: string; start: string; end: string; rule: string; adjust: boolean }) {
+    return request<IntradaySeries>(`/intraday/series?code=${encodeURIComponent(p.code)}&interval=${p.interval}&start=${p.start}&end=${p.end}&rule=${p.rule}&adjust=${p.adjust}`)
+  },
   fundGaps(exchange: string) {
     return request<FundGaps>(`/eodhd/fund/gaps?exchange=${encodeURIComponent(exchange)}`)
   },
@@ -1523,6 +1644,42 @@ export const api = {
     })
   },
 
+  optStatus() {
+    return request<OptStatus>('/options/status')
+  },
+  optCapture() {
+    return request<{ job_id: string }>('/options/capture', { method: 'POST' })
+  },
+  optSummary(day: string) {
+    return request<OptSummary[]>(`/options/summary?${new URLSearchParams({ day })}`)
+  },
+  optExpirations(symbol: string, day: string) {
+    return request<OptExpiration[]>(`/options/expirations?${new URLSearchParams({ symbol, day })}`)
+  },
+  optChain(symbol: string, day: string, expiration: string) {
+    return request<OptChain>(`/options/chain?${new URLSearchParams({ symbol, day, expiration })}`)
+  },
+
+  optDensity(symbol: string, expiration: string, days: string[]) {
+    return request<OptDensity[]>(`/options/density?${new URLSearchParams({ symbol, expiration, days: days.join(',') })}`)
+  },
+
+  autoTasks() {
+    return request<AutoTasks>('/automation')
+  },
+  autoSave(id: string, body: { enabled: boolean; hour: number; minute: number; days: string; params: Record<string, unknown> }) {
+    return request<AutoTask>(`/automation/${id}`, { method: 'PUT', body: JSON.stringify(body) })
+  },
+  autoPreview(id: string) {
+    return request<{ calls: number | null; items?: { exchange: string; n_requests: number; n_skipped: number }[] }>(`/automation/${id}/preview`)
+  },
+  autoRuns(limit = 40) {
+    return request<AutoRun[]>(`/automation/runs?limit=${limit}`, undefined, true)
+  },
+  autoRun(id: string) {
+    return request<{ job_id: string }>(`/automation/${id}/run`, { method: 'POST' })
+  },
+
   listTickers() {
     return request<string[]>('/analysis/tickers')
   },
@@ -1530,4 +1687,91 @@ export const api = {
     const qs = new URLSearchParams({ ticker, window: String(window) }).toString()
     return request<RegressionResult>(`/analysis/regression?${qs}`)
   },
+}
+
+export function optChainExportUrl(symbol: string, day: string, expiration: string, compare?: string, sep = ';'): string {
+  const q = new URLSearchParams({ symbol, day, expiration, sep })
+  if (compare) q.set('compare', compare)
+  return `/api/options/chain/export?${q}`
+}
+
+export interface OptStatus {
+  symbols: { symbol: string; name: string }[]
+  dates: { date: string; symbols: number; contracts: number; complete: boolean; captured_at: string }[]
+  auto: boolean
+  cron: string
+  target: string | null
+}
+export interface OptSummary {
+  symbol: string
+  name: string
+  source: string
+  underlying_price: number | null
+  n_contracts: number
+  call_vol: number | null
+  put_vol: number | null
+  call_oi: number | null
+  put_oi: number | null
+  bidask_share: number | null
+  atm_iv: number | null
+}
+export interface OptExpiration { expiration: string; contracts: number; volume: number | null; open_interest: number | null }
+export interface OptQuote {
+  type: 'C' | 'P'
+  strike: number
+  last: number | null
+  bid: number | null
+  ask: number | null
+  volume: number | null
+  open_interest: number | null
+  iv: number | null
+  last_trade_at: string | null
+}
+export interface OptChain { source: string | null; price: number | null; rows: OptQuote[] }
+export interface OptDensity {
+  date: string
+  source?: string
+  error?: string
+  spot: number
+  forward: number
+  atm_iv: number
+  std_pct: number
+  move_1sd: number
+  skew: number
+  coverage: number
+  n_strikes: number
+  p5: number
+  p25: number
+  p50: number
+  p75: number
+  p95: number
+  prob_below: Record<string, number>
+  prob_above: Record<string, number>
+  x: number[]
+  pdf: number[]
+}
+
+export interface AutoTask {
+  id: string
+  name: string
+  help: string
+  enabled: boolean
+  hour: number
+  minute: number
+  days: string
+  params: Record<string, unknown>
+  next_run: string | null
+  last: { job_id: string; status: string; created_at: string; finished_at: string | null; log_tail: string } | null
+}
+export interface AutoTasks { timezone: string; day_labels: Record<string, string>; tasks: AutoTask[] }
+export interface AutoRun {
+  job_id: string
+  task: string
+  name: string
+  status: string
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  summary: string[]
+  log: string
 }

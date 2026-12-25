@@ -539,3 +539,118 @@ def analisis_monto(ctx: JobContext, exchange_code: str) -> None:
         mt.build(SessionLocal, exchange_code, log=ctx.log, progress=ctx.set_progress, cancelled=ctx.is_cancelled)
     finally:
         _analisis_monto_lock.release()
+
+
+_intraday_lock = threading.Lock()
+
+
+@register(JobType.intraday)
+def intraday(ctx: JobContext, interval: str, start: str, end: str, min_liq: float = 0.0, max_liq: float | None = None,
+             codes: list[str] | None = None, limit_tickers: int | None = None, reserve: int = 10_000,
+             exchange_code: str = "US", daily_cap: int | None = None) -> None:
+    """Velas intradía de EODHD (pestaña Intradía › Descarga): arma el plan (ventanas fijas aún no pedidas, de más a
+    menos transados) y las baja a Parquet. Respeta la cuota real (deja `reserve` libres y espera la renovación), no
+    repite lo hecho y se puede detener. Uno a la vez."""
+    import threading as _th
+    from datetime import date as _date
+
+    from app.ingest import eodhd_intraday as I
+
+    if not _intraday_lock.acquire(blocking=False):
+        ctx.log("ya hay una descarga intradía en curso; esta ejecución no hace nada")
+        return
+    stop = _th.Event()
+    try:
+        db = SessionLocal()
+        try:
+            p = I.plan(db, interval, _date.fromisoformat(start), _date.fromisoformat(end), min_liq, max_liq, codes,
+                       limit_tickers)
+        finally:
+            db.close()
+        items = p["items"]
+        ctx.log(f"{interval} {start} a {end}: {p['tickers']} tickers, {p['windows']} ventanas por pedir "
+                f"(~{p['calls']} llamadas, ~{p['est_gb']} GB) en {I.base_dir()}")
+        ctx.set_progress(0, len(items))
+        if not items:
+            return
+
+        def watch():  # Detener en la pestaña → stop: termina lo que está en vuelo y sale
+            while not stop.is_set():
+                if ctx.is_cancelled():
+                    ctx.log("detenido por el usuario: termino lo que está en curso")
+                    stop.set()
+                    return
+                stop.wait(3)
+
+        _th.Thread(target=watch, daemon=True).start()
+        cap = get_settings().intraday_daily_cap if daily_cap is None else daily_cap
+        st = I.run_download(SessionLocal, items, interval, log=ctx.log, stop=stop, reserve=reserve,
+                            progress=ctx.set_progress, daily_cap=cap)
+        ctx.log(f"fin: {st.line(None)}")
+    finally:
+        stop.set()
+        _intraday_lock.release()
+
+
+_iq_lock = threading.Lock()
+
+
+@register(JobType.intraday_quality)
+def intraday_quality(ctx: JobContext, interval: str = "1m", codes: list[str] | None = None, limit: int | None = None,
+                     start: str | None = None, jump: float = 0.05, off: float = 0.30) -> None:
+    """Intradía › Calidad: busca saltos sospechosos en las velas ya guardadas y los registra en
+    eodhd.intraday_anomaly. No toca las velas ni gasta cuota. Uno a la vez."""
+    import os
+
+    from app.ingest import eodhd_intraday as I
+    from app.ingest import intraday_quality as Q
+
+    if not _iq_lock.acquire(blocking=False):
+        ctx.log("ya hay una revisión de calidad en curso; esta ejecución no hace nada")
+        return
+    try:
+        base = I.base_dir() / interval
+        have = sorted(os.listdir(base)) if base.is_dir() else []
+        todo = [c for c in (codes or have) if c in have]
+        if limit:
+            todo = todo[:limit]
+        ctx.log(f"{interval}: {len(todo)} tickers, saltos > {jump:.0%}, fuera de escala > {off:.0%} del cierre diario")
+        ctx.set_progress(0, len(todo))
+        db = SessionLocal()
+        try:
+            st = Q.scan(db, todo, interval, date.fromisoformat(start) if start else None, jump, off, log=ctx.log,
+                        stop=ctx.is_cancelled, progress=ctx.set_progress)
+        finally:
+            db.close()
+        ctx.log(f"fin: {st.tickers} tickers revisados, {st.skipped} sin velas, {st.found} saltos registrados")
+    finally:
+        _iq_lock.release()
+
+
+_options_lock = threading.Lock()
+
+
+@register(JobType.options_snapshot)
+def options_snapshot(ctx: JobContext) -> None:
+    """Foto diaria de las cadenas de opciones de SPY y los sectores (pestaña Opciones). Solo agrega lo que falta."""
+    from app.ingest import options_yahoo as O
+
+    if not _options_lock.acquire(blocking=False):
+        ctx.log("ya hay una captura de opciones en curso; esta ejecución no hace nada")
+        return
+    db = SessionLocal()
+    try:
+        r = O.capture(db, log=ctx.log, progress=ctx.set_progress)
+        if r["failed"]:
+            raise RuntimeError(f"quedaron sin guardar: {', '.join(r['failed'])} (se reintentan en la próxima ejecución)")
+    finally:
+        db.close()
+        _options_lock.release()
+
+
+@register(JobType.automation)
+def automation(ctx: JobContext, task: str) -> None:
+    """Descarga automática de EODHD (Configuración): bulk diario US/SN, Monedas e índices o Estados nuevos."""
+    from app.jobs import automation as A
+
+    A.run_task(ctx, task)

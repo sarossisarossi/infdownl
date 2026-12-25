@@ -34,6 +34,79 @@ def _fire_monthly_returns() -> None:
     submit_job(JobType.monthly_returns)
 
 
+def _fire_options() -> None:
+    submit_job(JobType.options_snapshot)
+
+
+def options_has_pending(db) -> bool:
+    """¿Falta algún símbolo en la foto del último día hábil que ya se puede fotografiar?"""
+    from sqlalchemy import func, select
+
+    from app.ingest import options_yahoo as O
+    from app.models import OptionSnapshot
+
+    day = O.target_session()
+    if day is None:
+        return False
+    n = db.scalar(select(func.count()).select_from(OptionSnapshot).where(
+        OptionSnapshot.trade_date == day, OptionSnapshot.source == "yahoo"))
+    return n < len(O.SYMBOLS)
+
+
+def apply_automation(cfg) -> None:
+    """(Re)programa o quita una descarga automática de EODHD según su configuración."""
+    from app.jobs import automation as A
+
+    job_id = f"auto_{cfg.id}"
+    if _scheduler.get_job(job_id):
+        _scheduler.remove_job(job_id)
+    if cfg.enabled:
+        _scheduler.add_job(_fire_automation, A.trigger(cfg), args=[cfg.id], id=job_id, replace_existing=True,
+                           misfire_grace_time=6 * 3600, coalesce=True)
+
+
+def next_run(task: str):
+    job = _scheduler.get_job(f"auto_{task}")
+    return job.next_run_time if job is not None else None
+
+
+def _fire_automation(task: str) -> None:
+    from app.models import Job, JobStatus
+
+    db = SessionLocal()
+    try:
+        busy = db.query(Job).filter(Job.type == JobType.automation, Job.params["task"].as_string() == task,
+                                    Job.status.in_([JobStatus.pending, JobStatus.running])).first()
+    finally:
+        db.close()
+    if busy is None:
+        submit_job(JobType.automation, {"task": task})
+
+
+def automation_catchup(db) -> list[str]:
+    """Tareas cuya última hora programada pasó con la app apagada (solo cuenta lo posterior a su última configuración)."""
+    from datetime import timezone
+
+    from sqlalchemy import select
+
+    from app.jobs import automation as A
+    from app.models import AutomationTask, Job
+
+    now, late = datetime.now(timezone.utc), []
+    for cfg in db.scalars(select(AutomationTask).where(AutomationTask.enabled.is_(True))):
+        trig, due, t = A.trigger(cfg), None, now - timedelta(days=8)
+        while (t := trig.get_next_fire_time(None, t)) is not None and t <= now:
+            due = t
+            t = t + timedelta(seconds=1)
+        if due is None or due <= cfg.updated_at or now - due > timedelta(days=3):
+            continue
+        ran = db.query(Job).filter(Job.type == JobType.automation, Job.params["task"].as_string() == cfg.id,
+                                   Job.created_at >= due).first()
+        if ran is None:
+            late.append(cfg.id)
+    return late
+
+
 def safp_has_pending() -> bool:
     """¿Hay un día hábil reciente sin intentar? (comprobación local, sin red)."""
     from app.ingest.safp import recent_days_state
@@ -81,6 +154,23 @@ def start_scheduler() -> None:
         _scheduler.add_job(_fire_monthly_returns, parse_cron(get_settings().monthly_returns_cron),
                            id=MONTHLY_RETURNS_JOB_ID, replace_existing=True, misfire_grace_time=12 * 3600,
                            coalesce=True)
+        if get_settings().options_auto:
+            from app.ingest.options_yahoo import NY
+
+            minute, hour, day, month, dow = get_settings().options_cron.split()
+            _scheduler.add_job(_fire_options,
+                               CronTrigger(minute=minute, hour=hour, day=day, month=month, day_of_week=dow, timezone=NY),
+                               id="options_daily", replace_existing=True, misfire_grace_time=4 * 3600, coalesce=True)
+            if options_has_pending(db):  # la app estuvo apagada a la hora de la foto
+                _scheduler.add_job(_fire_options, "date", id="options_catchup", replace_existing=True,
+                                   run_date=datetime.now() + timedelta(seconds=CATCHUP_DELAY_SECONDS))
+        from app.models import AutomationTask
+
+        for cfg in db.query(AutomationTask):
+            apply_automation(cfg)
+        for i, task in enumerate(automation_catchup(db)):  # la app estuvo apagada a la hora programada
+            _scheduler.add_job(_fire_automation, "date", args=[task], id=f"auto_catchup_{task}", replace_existing=True,
+                               run_date=datetime.now() + timedelta(seconds=CATCHUP_DELAY_SECONDS + 20 * i))
         # Si la app estuvo apagada a las 06:00, se recupera poco después de arrancar.
         if safp_has_pending():
             _scheduler.add_job(_fire_safp, "date", id=SAFP_CATCHUP_ID, replace_existing=True,
