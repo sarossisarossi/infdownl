@@ -373,3 +373,21 @@ nada, guardar historial**.
 - Pendiente: revisar en el navegador las pantallas de Opciones, Probabilidad y Configuración (solo se probó API y `tsc`);
   la densidad de fechas reconstruidas es poco confiable; exportar todos los vencimientos en un CSV; 3 pruebas antiguas fallan
   (`test_extract_dividendos` x2, `test_manual_entry_api`), ajenas a este trabajo.
+
+## Radar de opciones (2026-12-25, rama opcionesan)
+
+- Hecho: pestaña Opciones › Radar (`/api/options/radar`: dates, overview, detail, market, report), módulos
+  `app/analysis/options_radar.py` y `sector_weights.py`, pruebas en `test_options_radar.py`. Sin migraciones nuevas.
+  La foto diaria se adelanta a las 12:45 NY en los días de cierre anticipado (`early_close_today`).
+- Probado: API con SPY (23-dic vs 22-dic y otros pares), XLK, XLRE (sin modelo: pocos strikes), XLF. `tsc` sin errores.
+  **No se vio la pantalla en el navegador** (la extensión de Chrome no estaba conectada).
+- Pendiente: revisar la pantalla; confirmar la foto de las 12:45 en el próximo cierre anticipado (31-dic suele ser normal,
+  probar con un día cercano); el 18-dic y el 24-dic quedaron con calidad baja (foto tras el cierre).
+- Pendiente (decisión del usuario): datos de agresor con ThetaData Standard (~US$ 80/mes) u otro; con eso el reporte podría decir
+  quién cruzó el spread. Las etiquetas «puntual» y «amplio» usan umbrales provisorios (50% de vencimientos y strikes, 60%
+  de sectores, volumen 2× su referencia): ajustarlos con semanas de datos. Con 5 días de historia los promedios de volumen son pobres.
+- Limitaciones conocidas: P(S<K) no sube siempre que sube la IV de los puts (depende de la pendiente de la sonrisa); sectores con
+  spread ancho casi nunca muestran cambios significativos; XLRE no tiene strikes suficientes; ejercicio anticipado ignorado.
+- 2026-12-28: panel de open interest en el Radar (`GET /api/options/radar/oi`, `oi_change` en `options_radar.py`): cambio por ETF a 30 y 90 días, zonas de cobertura, strikes con más cambio y aviso de OI sin actualizar. Probado con datos reales (23/22-dic) y 1 prueba unitaria. Pendiente: verlo en el navegador; el OI de 24-dic quedó sin actualizar en Yahoo; el cambio solo es fiable si la foto se toma después de que Yahoo publique el OI (hoy se captura a las 15:45 NY y recoge el OI del día previo).
+- 2026-12-28: sondeo intradía de Yahoo cada 15 min (`app/ingest/options_probe.py`, tabla `option_probe`, migración b3d9f1a7c5e2 aplicada, job `options_probe` en `schedules.py`). Probado con una pasada real (12 símbolos, 93 s) y 2 pruebas unitarias. Hallazgo: el 28-dic Yahoo ya entrega OI nuevo (la mitad de los strikes de SPY difieren de la foto del 24-dic), así que esa foto tenía OI viejo. Pendiente: tras unos días, consultar a qué hora cambia la huella del OI por día y, según eso, mover la foto completa a una hora con OI ya actualizado; panel en el Radar con esa hora; podar `option_probe` si crece (≈8 mil filas por día).
+- 2026-12-29: cadenas completas intradía (`option_intraday_snapshot/quote`, migración c4e0a2b8d6f3 aplicada) con retención de 30 días (purga nocturna 03:30 NY, `purge_intraday`), pestaña **Opciones › Intradía** (`GET /api/options/intraday/days|day`, `app/analysis/options_intraday.py`). Probado: 7 pruebas unitarias (estimación de lado, zonas, ventana de mercado, aislamiento de fallas), `tsc` OK. **No probado con datos reales ni en el navegador**: se escribió antes de la apertura (09:30 NY); verificar tras 2–3 pasadas con mercado abierto. Pendiente: medir el tamaño real tras una semana; revisar el umbral de 30 % de la estimación de lado y qué parte queda «sin clasificar»; confirmar en qué disco vive el volumen de Postgres (corre en Docker, `/var/lib/postgresql/data`).

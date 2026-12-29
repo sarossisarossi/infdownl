@@ -38,6 +38,36 @@ def _fire_options() -> None:
     submit_job(JobType.options_snapshot)
 
 
+def _fire_options_early() -> None:
+    """Días de cierre anticipado (p. ej. 24-dic): la foto se toma 15 minutos antes del cierre real, no a las 15:45."""
+    from app.ingest import options_yahoo as O
+
+    if O.early_close_today():
+        submit_job(JobType.options_snapshot)
+
+
+def _fire_options_probe() -> None:
+    """Sondeo intradía de Yahoo (totales y huella del OI, no cadenas). Corre en el hilo del planificador."""
+    from app.ingest.options_probe import run_probe
+
+    db = SessionLocal()
+    try:
+        run_probe(db)
+    finally:
+        db.close()
+
+
+def _fire_options_purge() -> None:
+    """Borra las cadenas intradía de más de 30 días (retención rodante)."""
+    from app.ingest.options_probe import purge_intraday
+
+    db = SessionLocal()
+    try:
+        purge_intraday(db)
+    finally:
+        db.close()
+
+
 def options_has_pending(db) -> bool:
     """¿Falta algún símbolo en la foto del último día hábil que ya se puede fotografiar?"""
     from sqlalchemy import func, select
@@ -161,6 +191,12 @@ def start_scheduler() -> None:
             _scheduler.add_job(_fire_options,
                                CronTrigger(minute=minute, hour=hour, day=day, month=month, day_of_week=dow, timezone=NY),
                                id="options_daily", replace_existing=True, misfire_grace_time=4 * 3600, coalesce=True)
+            _scheduler.add_job(_fire_options_early, CronTrigger(minute="45", hour="12", day_of_week="mon-fri", timezone=NY),
+                               id="options_early", replace_existing=True, misfire_grace_time=1800, coalesce=True)
+            _scheduler.add_job(_fire_options_probe, CronTrigger(minute="*/15", hour="7-19", day_of_week="mon-fri", timezone=NY),
+                               id="options_probe", replace_existing=True, misfire_grace_time=300, coalesce=True, max_instances=1)
+            _scheduler.add_job(_fire_options_purge, CronTrigger(minute="30", hour="3", timezone=NY),
+                               id="options_purge", replace_existing=True, misfire_grace_time=6 * 3600, coalesce=True)
             if options_has_pending(db):  # la app estuvo apagada a la hora de la foto
                 _scheduler.add_job(_fire_options, "date", id="options_catchup", replace_existing=True,
                                    run_date=datetime.now() + timedelta(seconds=CATCHUP_DELAY_SECONDS))

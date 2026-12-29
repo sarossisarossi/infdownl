@@ -856,6 +856,55 @@ class OptionQuote(Base):
     last_trade_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class OptionProbe(Base):
+    """Sondeo intradía (cada 15 min) de Yahoo: totales por símbolo y vencimiento y huella del OI; ver
+    app/ingest/options_probe.py. No son cadenas completas."""
+
+    __tablename__ = "option_probe"
+
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(16), primary_key=True)
+    expiration: Mapped[date] = mapped_column(Date, primary_key=True)
+    underlying_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    n_contracts: Mapped[int] = mapped_column(Integer)
+    oi_calls: Mapped[int] = mapped_column(BigInteger)
+    oi_puts: Mapped[int] = mapped_column(BigInteger)
+    vol_calls: Mapped[int] = mapped_column(BigInteger)
+    vol_puts: Mapped[int] = mapped_column(BigInteger)
+    oi_hash: Mapped[str] = mapped_column(String(16))
+
+
+class OptionIntradaySnapshot(Base):
+    """Cadena completa de un símbolo en una pasada intradía (cada 15 min en horario de mercado). Se conservan 30
+    días y se borra lo anterior (app/ingest/options_probe.py: purge_intraday). Las fotos diarias permanentes son
+    option_snapshot."""
+
+    __tablename__ = "option_intraday_snapshot"
+    __table_args__ = (UniqueConstraint("symbol", "captured_at", name="uq_option_intraday_snapshot"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    symbol: Mapped[str] = mapped_column(String(16))
+    underlying_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    n_contracts: Mapped[int] = mapped_column(Integer)
+
+
+class OptionIntradayQuote(Base):
+    __tablename__ = "option_intraday_quote"
+
+    snapshot_id: Mapped[int] = mapped_column(ForeignKey("option_intraday_snapshot.id", ondelete="CASCADE"), primary_key=True)
+    expiration: Mapped[date] = mapped_column(Date, primary_key=True)
+    type: Mapped[str] = mapped_column(String(1), primary_key=True)  # C | P
+    strike: Mapped[float] = mapped_column(Float, primary_key=True)
+    bid: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ask: Mapped[float | None] = mapped_column(Float, nullable=True)
+    last: Mapped[float | None] = mapped_column(Float, nullable=True)
+    iv: Mapped[float | None] = mapped_column(Float, nullable=True)
+    volume: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    open_interest: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    last_trade_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AutomationTask(Base):
     """Configuración de una descarga automática (ver app/jobs/automation.py). `days`: «*» o días en inglés separados
     por coma (mon,tue,...). La hora es de Chile (America/Santiago)."""

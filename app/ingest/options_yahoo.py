@@ -36,6 +36,17 @@ def target_session(now: datetime | None = None) -> date | None:
     return None
 
 
+def early_close_today(now: datetime | None = None) -> bool:
+    """¿Hoy (hora de Nueva York) la bolsa cierra antes de las 15:40? Ese día la foto de las 15:45 llegaría tarde."""
+    now = now or datetime.now(timezone.utc)
+    cal = xcals.get_calendar("XNYS")
+    today = now.astimezone(NY).date()
+    if not cal.is_session(pd.Timestamp(today)):
+        return False
+    close = cal.session_close(pd.Timestamp(today)).to_pydatetime().astimezone(NY)
+    return (close.hour, close.minute) < (15, 40)
+
+
 def _num(v):
     return None if v is None or pd.isna(v) else float(v)
 

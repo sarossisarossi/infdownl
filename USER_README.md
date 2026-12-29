@@ -1003,6 +1003,61 @@ Fotos diarias de las cadenas de opciones de SPY y los 11 ETF sectoriales, desde 
 - Reconstruir días pasados: `app.ingest.options_yahoo.backfill_hist(db, días, símbolos)` arma una foto `yahoo_hist` con el
   historial diario de los contratos que Yahoo aún lista. Nunca pisa una foto `yahoo`.
 
+### Radar (Opciones › Radar)
+
+Muestra cómo cambia, de un día al otro, la distribución de precios que descuentan las opciones. Usa solo fotos completas
+(`yahoo`, con bid/ask); las reconstruidas quedan fuera. Es la distribución del mercado (incluye el premio por cubrirse),
+no la probabilidad real. Las opciones se tratan como europeas y solo se usan las fuera del dinero.
+
+- **Reporte** (arriba): una lectura en palabras, por ejemplo «Terminar bajo 95% del forward: 6,1% → 7,9%», con cuánto del
+  cambio es desplazamiento del forward y cuánto cambio de forma, cuántos strikes, vencimientos y sectores se movieron en el
+  mismo sentido, volumen y OI de la zona, VIX y contexto, y si el cambio persistió al día siguiente. Termina con una
+  etiqueta: *Dentro del ruido*, *Movimiento del subyacente*, *Cambio amplio de percepción de riesgo*, *Probable demanda
+  puntual*, *Cambio localizado sin flujo anómalo* o *Mixto*. Se puede elegir símbolo, vencimiento y nivel (−10, −5, −2, +2,
+  +5, +10% del forward).
+- **Mercado**: VIX, IV de SPY a 1 y 3 meses (y su razón), IV menos volatilidad realizada de 20 días, correlación implícita
+  entre los sectores (pesos aproximados en `app/analysis/sector_weights.py`, revisar cada trimestre) y un ranking de ETF por
+  cambio de su cola bajista.
+- **Todos los vencimientos** de un día: abanico de percentiles (hoy contra la fecha de comparación) y tabla con IV ATM,
+  movimiento esperado (straddle), probabilidades de las colas ±5% y ±10%, skew y curvatura a 25 delta. Los cambios en negrita
+  superan la banda de ruido (2× el ruido del spread, mínimo 0,5 pp). Clic en una fila abre el detalle.
+- **Detalle de un vencimiento**: curvas de densidad o acumulada en precio fijo o relativo al forward, descomposición del cambio
+  en desplazamiento y forma, colas en desviaciones, IV por strike y flujo (volumen y OI) en las colas.
+- **Qué no dice**: no se sabe quién compró (agresor): para eso hacen falta trades con su lado (por ejemplo ThetaData u OPRA).
+  El OI que informa Yahoo es el del cierre anterior, así que su cambio de hoy refleja lo transado ayer.
+- **Calidad**: cada vencimiento lleva una marca *ok* o *baja* (pasa el mouse para ver el motivo): pocos bid/ask, spread ATM
+  sobre 15%, foto tomada después del cierre, pocos strikes, 3 días o menos, plazo largo o ex-dividendo cerca del vencimiento.
+- La foto de las 15:45 de Nueva York se adelanta en los días de cierre anticipado (por ejemplo 24-dic): se toma a las 12:45.
+
+**Open interest (panel «Open interest», bajo Mercado).** Para SPY y cada sector muestra, en el vencimiento más cercano a 30 y a 90 días
+(el mismo en los dos días, solo strikes presentes en ambos), el cambio del OI de puts y calls, de los puts bajo 95 % del spot y los calls sobre
+105 %, la razón puts/calls y cuánto del volumen del día previo quedó como posición abierta. Un clic en la fila abre los strikes con más cambio.
+Cómo leerlo:
+- Yahoo entrega el OI del cierre anterior, así que el cambio de hoy contra ayer es lo operado **ayer**.
+- Sube el OI: se abrieron posiciones (compra y venta a la vez); no dice si fue compra o venta ni quién. Baja: se cerraron o vencieron.
+- Es útil junto con el cambio de la cola: si la cola se encareció y el OI de puts bajo 95 % subió con volumen, hay posiciones nuevas de cobertura
+  (más creíble que sea demanda real de protección); si se encareció sin que el OI se mueva, fue ajuste de precios de los market makers.
+- **Lectura conjunta** (tabla sobre el panel de OI): cruza, por ETF a ≈30 días, el cambio de la cola bajista de la sesión previa con el cambio del OI de
+  hoy (que recoge esa misma sesión) y da una lectura: cobertura nueva probable, solo ajuste de precios, cierre de posiciones, etc. El cambio de la cola de
+  hoy queda sin confirmar hasta que mañana se publique su OI.
+- Si el OI es idéntico al día anterior, Yahoo no lo había actualizado (pasó el 24-dic) y el panel lo avisa.
+
+**Sondeo intradía de Yahoo.** Cada 15 minutos (07:00 a 19:45 de Nueva York, días hábiles de NYSE) el servidor baja las 12 cadenas. Siempre guarda en
+`option_probe`, por símbolo y vencimiento, los totales de OI y volumen, el precio y una huella del OI (sirve para saber cuándo Yahoo actualiza el OI).
+Con el mercado abierto (de la apertura al cierre, cierres anticipados incluidos) guarda además la cadena completa en `option_intraday_snapshot` /
+`option_intraday_quote` (≈20 mil filas por pasada, ≈540 mil por día). **Retención: 30 días.** Cada noche a las 03:30 de Nueva York se borra lo más
+antiguo de esas dos tablas (las fotos diarias `option_snapshot` no se borran nunca). Estado estable ≈1,5–2 GB. Una pasada tarda ≈1,5 minutos.
+Se activa con `options_auto`, igual que la foto de las 15:45.
+
+### Intradía (Opciones › Intradía)
+Elige símbolo, día y vencimiento (por defecto el más cercano a 30 días, o «Todos»). Muestra el precio del subyacente por pasada, el volumen acumulado de
+puts y calls, el volumen nuevo de cada pasada separado en compra y venta estimadas (por zona: puts bajo 95 %, calls sobre 105 % o todos), un resumen
+del día, los strikes con más volumen nuevo y el OI y la IV ATM por pasada.
+- **Estimación de lado.** El volumen que sube entre dos pasadas se atribuye a compra si el último precio operado quedó en el 30 % superior del
+  bid/ask, y a venta si quedó en el 30 % inferior. Si el último trade no es de ese intervalo, o no hay bid/ask, queda «sin clasificar». Es una señal de
+  sesgo, no el dato de agresor real: Yahoo entrega solo el último trade de cada contrato.
+- El OI no cambia durante la sesión; lo que se mueve es el precio y el volumen.
+
 ## Configuración (descargas automáticas)
 
 Botón **⚙ Configuración** arriba a la derecha. Todas las horas son de Chile (America/Santiago) y siguen el cambio de hora.

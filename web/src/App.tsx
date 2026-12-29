@@ -19,6 +19,8 @@ import { AnalisisMontoPage } from './pages/AnalisisMontoPage'
 import { AnalisisSemanalPage } from './pages/AnalisisSemanalPage'
 import { AutomatizacionPage } from './pages/AutomatizacionPage'
 import { OpcionesPage } from './pages/OpcionesPage'
+import { OpcionesRadarPage } from './pages/OpcionesRadarPage'
+import { OpcionesIntradiaPage } from './pages/OpcionesIntradiaPage'
 import { MercadoVerPage } from './pages/MercadoVerPage'
 import { EodhdFundDownloadPage } from './pages/EodhdFundDownloadPage'
 import { EodhdFundUpdatesPage } from './pages/EodhdFundUpdatesPage'
@@ -41,7 +43,7 @@ import { SafpPage } from './pages/SafpPage'
 import { RunPage } from './pages/RunPage'
 import { StockPage } from './pages/StockPage'
 
-type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_sources' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund_nuevos' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'afp_rent_diaria' | 'afp_rent_cierre' | 'afp_rent_diaria_cierre' | 'analisis_monto' | 'analisis_semanal' | 'mercado_ver' | 'intraday_descarga' | 'intraday_cobertura' | 'intraday_ver' | 'intraday_calidad' | 'opc_resumen' | 'opc_cadena' | 'opc_prob' | 'config'
+type Tab = 'run' | 'documents' | 'jobs' | 'analysis' | 'dividends' | 'stocks' | 'evolucion_inversion' | 'carga_manual' | 'safp' | 'prices' | 'prices_adj' | 'quality' | 'aliases' | 'end_dates' | 'returns' | 'price_sources' | 'price_overrides' | 'eodhd' | 'eodhd_descarga' | 'eodhd_dividendos' | 'eodhd_bulk' | 'eodhd_fund_descarga' | 'eodhd_fund_nuevos' | 'eodhd_fund' | 'eodhd_mercado' | 'afp_consolidar' | 'afp_agregada' | 'afp_consultar' | 'afp_agregada_consultar' | 'afp_ranking' | 'afp_rentabilidad' | 'afp_rent_diaria' | 'afp_rent_cierre' | 'afp_rent_diaria_cierre' | 'analisis_monto' | 'analisis_semanal' | 'mercado_ver' | 'intraday_descarga' | 'intraday_cobertura' | 'intraday_ver' | 'intraday_calidad' | 'opc_resumen' | 'opc_cadena' | 'opc_prob' | 'opc_radar' | 'opc_intra' | 'config'
 
 // Cinco filas: dividendos y acciones corporativas; precios SAFP y retornos; datos de EODHD; carteras AFP; análisis.
 const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
@@ -99,6 +101,8 @@ const TAB_ROWS: { title: string; tabs: { id: Tab; label: string }[] }[] = [
       { id: 'opc_resumen', label: 'Resumen' },
       { id: 'opc_cadena', label: 'Cadena' },
       { id: 'opc_prob', label: 'Probabilidad' },
+      { id: 'opc_radar', label: 'Radar' },
+      { id: 'opc_intra', label: 'Intradía' },
     ],
   },
   {
@@ -184,6 +188,8 @@ function App() {
         <OpcionesPage view={tab === 'opc_resumen' ? 'resumen' : tab === 'opc_cadena' ? 'cadena' : 'prob'} symbol={optSymbol}
           onOpen={(s) => { setOptSymbol(s); setTab('opc_cadena') }} />
       )}
+      {tab === 'opc_radar' && <OpcionesRadarPage />}
+      {tab === 'opc_intra' && <OpcionesIntradiaPage />}
       {tab === 'eodhd' && <EodhdPage />}
       {tab === 'eodhd_descarga' && <EodhdDownloadPage key="eod" kind="eod" />}
       {tab === 'eodhd_dividendos' && <EodhdDownloadPage key="div" kind="div" />}

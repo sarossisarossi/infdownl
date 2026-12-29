@@ -1664,6 +1664,35 @@ export const api = {
     return request<OptDensity[]>(`/options/density?${new URLSearchParams({ symbol, expiration, days: days.join(',') })}`)
   },
 
+  radarDates() {
+    return request<{ dates: string[]; default_day: string | null; default_compare: string | null }>('/options/radar/dates')
+  },
+  radarOverview(symbol: string, day: string, compare?: string) {
+    return request<RadarOverview>(`/options/radar/overview?${new URLSearchParams({ symbol, day, ...(compare ? { compare } : {}) })}`)
+  },
+  radarDetail(symbol: string, expiration: string, day: string, compare?: string) {
+    return request<RadarDetail>(`/options/radar/detail?${new URLSearchParams({ symbol, expiration, day, ...(compare ? { compare } : {}) })}`)
+  },
+  radarOi(day: string, compare?: string) {
+    return request<RadarOi>(`/options/radar/oi?${new URLSearchParams({ day, ...(compare ? { compare } : {}) })}`)
+  },
+  radarJoint(day: string, compare?: string) {
+    return request<RadarJoint>(`/options/radar/joint?${new URLSearchParams({ day, ...(compare ? { compare } : {}) })}`)
+  },
+  intraDays() {
+    return request<IntraDays>('/options/intraday/days')
+  },
+  intraDay(symbol: string, day: string, expiration?: string) {
+    return request<IntraDay>(`/options/intraday/day?${new URLSearchParams({ symbol, day, ...(expiration ? { expiration } : {}) })}`)
+  },
+  radarMarket(day: string, compare?: string) {
+    return request<RadarMarket>(`/options/radar/market?${new URLSearchParams({ day, ...(compare ? { compare } : {}) })}`)
+  },
+  radarReport(day: string, compare: string | undefined, symbol: string, expiration?: string, level?: number) {
+    const q = new URLSearchParams({ day, symbol, ...(compare ? { compare } : {}), ...(expiration ? { expiration } : {}), ...(level != null ? { level: String(level) } : {}) })
+    return request<RadarReport>(`/options/radar/report?${q}`)
+  },
+
   autoTasks() {
     return request<AutoTasks>('/automation')
   },
@@ -1774,4 +1803,69 @@ export interface AutoRun {
   finished_at: string | null
   summary: string[]
   log: string
+}
+
+// ---- Opciones › Radar ----
+export interface RadarMetrics {
+  T: number; days: number; forward: number; atm_iv: number; exp_move: number; skew25: number | null; curv: number | null; vswap: number
+  q: Record<string, number>; n_strikes: number; coverage: number; negative_share: number; p_rel: Record<string, number>
+}
+export interface RadarQuality { level: 'ok' | 'baja' | 'sin datos'; reasons: string[]; bidask_share?: number; spread_atm?: number | null; after_close?: boolean }
+export interface RadarRel { level: number; before: number; now: number; delta: number; noise: number | null }
+export interface RadarExp {
+  expiration: string; days: number; quality: RadarQuality; error?: string; now?: RadarMetrics; prev?: RadarMetrics; prev_quality?: RadarQuality
+  rel?: RadarRel[]; d_atm_iv?: number; d_exp_move?: number; d_skew25?: number | null; d_curv?: number | null
+}
+export interface RadarOverview { symbol: string; name: string; day: string; compare: string | null; spot: number; spot_prev: number | null; expirations: RadarExp[] }
+export interface RadarReport {
+  label: string; reasons: string[]; lines: { kind: 'head' | 'main' | 'text' | 'flow' | 'warn' | 'label' | 'info'; text: string }[]
+  expiration?: string; quality?: string; quality_prev?: string; focal?: { level: number; before: number; now: number; delta: number; noise: number | null; band: number }
+}
+export interface RadarTail { k: number; before: number; now: number; delta: number; noise: number | null }
+export interface RadarRank {
+  symbol: string; name: string; expiration: string; days: number; atm_iv: number; d_atm_iv: number; down: RadarTail; up: RadarTail
+  d_skew25: number | null; quality: string; quality_reasons: string[]
+}
+export interface RadarMarketDay {
+  iv30: number | null; iv90: number | null; term: number | null; corr: number | null; corr_n: number; vix: number | null; rv20: number | null
+  iv_rv: number | null; iv30_sectors: Record<string, number | null>
+}
+export interface RadarOiZone { now: number; prev: number; delta: number; pct: number | null; vol_prev: number; n: number }
+export interface RadarOiRow {
+  symbol: string; name: string; target: number; expiration: string; days: number
+  zones: Record<'all' | 'put' | 'call' | 'put_low' | 'call_high', RadarOiZone>
+  n_strikes: number; n_changed: number; stale: boolean; pc_now: number | null; pc_prev: number | null; text: string
+  top: { type: 'C' | 'P'; strike: number; now: number; prev: number; delta: number; vol_prev: number }[]
+}
+export interface RadarOi { day: string; compare: string | null; rows: RadarOiRow[] }
+export interface RadarJointRow {
+  symbol: string; name: string; expiration: string; days: number; text: string
+  tail: { down: RadarTail; up: RadarTail; d_atm_iv: number; quality: string } | null
+  oi: { put: RadarOiZone; put_low: RadarOiZone; call: RadarOiZone; call_high: RadarOiZone; all: RadarOiZone; stale: boolean }
+}
+export interface RadarJoint { day: string; compare: string | null; tail_from: string | null; tail_to: string | null; rows: RadarJointRow[] }
+export interface IntraDays { days: { day: string; symbols: Record<string, number>; first: string; last: string }[]; symbols: string[]; names: Record<string, string> }
+export type IntraSides = { buy: number; sell: number; mid: number; unk: number }
+export interface IntraDay {
+  symbol: string; day: string; expiration: string; expirations: string[]
+  captures: { t: string; hhmm: string; price: number | null; vol_call: number; vol_put: number; oi_call: number; oi_put: number; atm_iv: number | null }[]
+  intervals: { hhmm: string; zones: Partial<Record<'put' | 'call' | 'put_low' | 'call_high', IntraSides>> }[]
+  totals: Record<'put' | 'call' | 'put_low' | 'call_high', IntraSides>
+  strikes: (IntraSides & { type: 'C' | 'P'; strike: number; vol: number; oi: number | null; otm_pct: number | null })[]
+}
+export interface RadarMarket { day: string; compare: string | null; weights: Record<string, number>; weights_as_of: string; now?: RadarMarketDay; prev?: RadarMarketDay; ranking?: RadarRank[] }
+export interface RadarCurve { forward: number; price: number[]; pdf: number[]; cdf: number[] }
+export interface RadarFlow {
+  side: 'down' | 'up'; limit: number; vol_now: number; vol_prev: number | null; vol_avg: number | null; n_hist: number; ratio: number | null; basis: string
+  oi_now: number; oi_prev: number | null; top: { strike: number; volume: number }[]; top_share: number | null
+}
+export interface RadarIvRow { strike: number; x: number; type: 'P' | 'C'; iv: number; hw: number | null; iv_prev: number; d_iv: number; sig: number }
+export interface RadarDetail {
+  symbol: string; expiration: string; day: string; compare: string | null; now: RadarMetrics; quality: RadarQuality; curve_now: RadarCurve; note?: string
+  prev?: RadarMetrics; quality_prev?: RadarQuality; curve_prev?: RadarCurve
+  fixed?: { K: number; rel: number; before: number; now: number; delta: number; shift: number; shape: number; noise: number | null }[]
+  rel?: RadarRel[]; sigma?: RadarTail[]; sigma0?: number
+  iv_strikes?: { rows: RadarIvRow[]; down: { n: number; up: number; down: number } | null; up: { n: number; up: number; down: number } | null }
+  flow?: { down: RadarFlow; up: RadarFlow }
+  strikes?: { strike: number; type: 'P' | 'C'; vol_now?: number; vol_prev?: number; oi_now?: number; oi_prev?: number }[]
 }

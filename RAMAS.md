@@ -8,6 +8,7 @@
 | `fundamental` | en curso (desde `adddividend`); commit `9ab8015` el 2026-12-04 | Descarga de los datos fundamentales de las compañías (EODHD). |
 | `afp` | **cerrada el 2026-12-15** (desde `fundamental`, 2026-12-04) | Carteras AFP: consolidación de `chistAFP*` y consulta (fila de pestañas AFP); fuentes de precio y emisiones de pago; Estados nuevos (fundamentales). |
 | `intraday` | **en curso** (desde `afp`, 2026-12-15) | Descarga de datos intradía de EODHD (EE. UU.) a Parquet en un disco aparte; fila de pestañas Intradía. |
+| `opcionesan` | **en curso** (desde `intraday`, 2026-12-24) | Análisis de opciones: Radar (cambio diario de la distribución implícita, OI, lectura conjunta), sondeo cada 15 min de Yahoo, cadenas completas intradía con 30 días rodantes y pestaña Opciones › Intradía. Migraciones `b3d9f1a7c5e2` y `c4e0a2b8d6f3`. |
 
 ## `adddividend`: qué incluye (hasta el 2026-12-02)
 
