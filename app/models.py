@@ -968,6 +968,18 @@ class MacroCalendarEvent(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class MacroAnalysisResult(Base):
+    """Resultados del análisis que no son series (p. ej. validación del puntaje de recesión contra NBER)."""
+
+    __tablename__ = "analysis_result"
+    __table_args__ = {"schema": "macro"}
+
+    code: Mapped[str] = mapped_column(String(48), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
 class MacroIndicator(Base):
     """Metadatos de un indicador. Las fuentes eodhd no se copian: sus valores se leen de eodhd.eod_price."""
 

@@ -1101,7 +1101,42 @@ vistas `observation_latest` y `observation_first`.
 
 **Actualizar.** `POST /api/macro/update` (todo, o `{"category": "labor"}`), `POST /api/macro/update/{code}`; corre como
 job `macro_update` (pestaña Jobs) y no se solapa con otro. Solo baja una serie si FRED la actualizó después de la última
-descarga buena. Historial por serie: `GET /api/macro/update-history`.
+descarga buena. Historial por serie: `GET /api/macro/update-history`. La actualización completa recalcula al final los
+indicadores derivados, el régimen y el riesgo de recesión; `POST /api/macro/calculate` los recalcula solo con lo ya
+guardado (sin llamar a FRED).
+
+### Cálculos, régimen y riesgo de recesión (fase 3)
+
+**Cálculos** (`macro.calculation`, versión 1; categoría «analysis» del catálogo). 111 series derivadas de las descargadas:
+variación anual y mensual, anualizadas a 3 y 6 meses, medias móviles, cambios a 4 semanas, regla de Sahm, retornos
+mensuales de mercado, deuda/PIB, déficit/PIB (12 meses), intereses/ingresos y liquidez neta. Se consultan con
+`GET /api/macro/calculations?indicator=CPI&calc=YOY`. Usan el valor vigente (son descriptivos); solo el régimen y la
+recesión son «punto en el tiempo». Valores comprobados contra cifras conocidas: IPC anual jun-2022 ≈ 9 %, PIB real
+2T-2020 −28 % anualizado, Sahm ago-2024 0,57, empleo abr-2020 −20,5 millones, M2 anual feb-2021 +26,8 %.
+
+**Liquidez** (`GET /api/macro/liquidity`): M2, activos de la Fed, reservas, TGA, ON RRP, tasas y la **liquidez neta**
+(activos de la Fed − TGA − ON RRP, miles de millones de USD). Es una aproximación de uso en el mercado, no una medida oficial.
+
+**Régimen** (`GET /api/macro/regimes`): Goldilocks / Reflación / Estanflación / Recesión según la **dirección** del
+crecimiento (producción industrial, ventas minoristas, empleo, solicitudes de desempleo invertidas, Filadelfia, U. de
+Michigan, permisos) y de la inflación (IPC, IPC subyacente, PCE subyacente, inflación implícita 10 años, petróleo). Cada
+puntaje es el promedio de z-scores del cambio a 6 meses frente a los 10 años previos; la respuesta trae cada componente con su
+valor, z, peso y contribución, y marca `ambiguous` si el puntaje más débil está cerca de cero. No predice nada.
+
+**Riesgo de recesión** (`GET /api/macro/recession-risk`): puntaje de 0 a 100, **no es una probabilidad**. Promedio ponderado
+de 7 componentes (curva 10a−3m, regla de Sahm, solicitudes iniciales y continuas, Filadelfia en lugar del ISM, cambio de
+la U. de Michigan, cambio del spread Baa); cada uno es lineal entre un valor «sin riesgo» y otro de «riesgo máximo»
+(los umbrales vienen en la respuesta). Si falta más del 40 % del peso, no hay puntaje. Se valida contra las recesiones
+NBER (2001, 2008, 2020): con rezagos de publicación aproximados el puntaje promedia 65 en recesión y 17 en expansión,
+AUC 0,89 para «recesión en curso o dentro de 6 meses»; con solo vintages reales de ALFRED (desde 1998), AUC 0,85. En 2020
+la señal llega con la recesión (no la anticipa); en 2001 y 2008 aparece entre 0 y 2 meses antes o al inicio. Hay 14 meses
+sobre 50 fuera de las recesiones (falsas alarmas).
+
+**Punto en el tiempo.** Para una fecha solo entra lo publicado hasta ese día (con las revisiones conocidas entonces); las
+series de mercado se consideran publicadas el día hábil siguiente. Hay dos variantes: `strict` (solo vintages de ALFRED;
+solicitudes desde 2009, Filadelfia desde 2015) y `approx` (donde ALFRED no llega, usa el rezago típico de publicación con
+el valor actual, que pudo revisarse). Las series que solo guardan su valor vigente (NFCI, OCDE, NBER) no son estrictamente
+punto en el tiempo; NBER solo se usa para validar, no para calcular el puntaje.
 
 ## Configuración (descargas automáticas)
 

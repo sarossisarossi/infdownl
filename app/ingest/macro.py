@@ -61,6 +61,7 @@ SOURCES = {
     "fred": ("FRED / ALFRED (Federal Reserve Bank of St. Louis)", "https://fred.stlouisfed.org/docs/api/fred/",
              "Fuente central. 120 llamadas por minuto por clave. Vintages en ALFRED."),
     "eodhd": ("EODHD (precios de mercado ya descargados)", "https://eodhd.com", "No se copia: los valores se leen de eodhd.eod_price."),
+    "calc": ("Calculado (módulo Macro)", None, "Series derivadas de otras: sus valores viven en macro.calculation."),
     "yahoo": ("Yahoo Finance (yfinance)", "https://finance.yahoo.com", "Solo lo que no está en FRED ni EODHD (índice Russell 2000). Cierre diario."),
 }
 
@@ -201,8 +202,9 @@ def update_indicator(db: Session, client: F.FredClient, ind: MacroIndicator, *, 
     lg = MacroUpdateLog(job_id=job_id, indicator_code=ind.code, source=ind.source, mode="incremental", started_at=now, status="ok")
     ind.last_attempt_at = now
     try:
-        if ind.source == "eodhd":
-            lg.mode, lg.status, lg.message = "metadata", "skipped", "fuente eodhd: se lee de eodhd.eod_price (no se copia)"
+        if ind.source in ("eodhd", "calc"):
+            lg.mode, lg.status = "metadata", "skipped"
+            lg.message = "fuente eodhd: se lee de eodhd.eod_price (no se copia)" if ind.source == "eodhd" else "calculada: sus valores viven en macro.calculation"
             return lg
         if ind.source == "yahoo":
             has = db.scalar(select(func.count()).select_from(MacroObservation).where(MacroObservation.indicator_id == ind.id)) > 0
@@ -311,7 +313,7 @@ def run(db: Session, *, codes: list[str] | None = None, category: str | None = N
         tot["failed"] += lg.rows_failed
         tot["conflict"] += lg.rows_conflict
         tot["calls"] += lg.api_calls
-        if lg.status != "skipped" or lg.message and "eodhd" not in lg.message:
+        if lg.status != "skipped" or (lg.message and "eodhd" not in lg.message and "calculada" not in lg.message):
             log(f"{ind.code} ({ind.source_series_id}): {lg.status} · nuevas {lg.rows_new} · revisadas {lg.rows_revised}"
                 + (f" · {lg.message}" if lg.message else ""))
         progress(k, len(ids))
@@ -333,6 +335,8 @@ def health(db: Session, today: date | None = None) -> list[dict]:
     today = today or date.today()
     out = []
     for ind in db.scalars(select(MacroIndicator).where(MacroIndicator.active.is_(True)).order_by(MacroIndicator.category, MacroIndicator.code)):
+        if ind.source == "calc":
+            continue
         if ind.source == "eodhd":
             ex, _, code = ind.source_series_id.partition(":")
             last = db.execute(text("SELECT max(date) FROM eodhd.eod_price WHERE exchange_code = :e AND code = :c"), {"e": ex, "c": code}).scalar()

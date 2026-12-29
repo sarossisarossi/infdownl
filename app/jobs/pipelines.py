@@ -660,8 +660,12 @@ _macro_lock = threading.Lock()
 
 
 @register(JobType.macro_update)
-def macro_update(ctx: JobContext, codes: list[str] | None = None, category: str | None = None, force: bool = False) -> None:
-    """Módulo Macro: actualiza el catálogo y baja de FRED lo nuevo o revisado (todo, una categoría o códigos)."""
+def macro_update(ctx: JobContext, codes: list[str] | None = None, category: str | None = None, force: bool = False,
+                 calculate: bool = True, only_calc: bool = False) -> None:
+    """Módulo Macro: actualiza el catálogo y baja de FRED lo nuevo o revisado (todo, una categoría o códigos) y recalcula
+    los indicadores derivados, el régimen y el riesgo de recesión (solo cuando la actualización es completa)."""
+    from app.analysis import macro_analysis as A
+    from app.analysis import macro_calc as C
     from app.ingest import macro as M
 
     if not _macro_lock.acquire(blocking=False):
@@ -669,8 +673,15 @@ def macro_update(ctx: JobContext, codes: list[str] | None = None, category: str 
         return
     db = SessionLocal()
     try:
-        tot = M.run(db, codes=codes, category=category, force=force, job_id=ctx.job_id, log=ctx.log,
-                    progress=ctx.set_progress, cancelled=ctx.is_cancelled)
+        tot = {"error": 0}
+        if not only_calc:
+            tot = M.run(db, codes=codes, category=category, force=force, job_id=ctx.job_id, log=ctx.log,
+                        progress=ctx.set_progress, cancelled=ctx.is_cancelled)
+        if (calculate and not codes and not category) or only_calc:
+            c = C.compute_all(db, log=ctx.log)
+            a = A.compute_analysis(db, log=ctx.log)
+            if c["errors"] or a.get("error"):
+                raise RuntimeError(f"cálculos con error: {len(c['errors'])} (ver el log)")
         if tot["error"]:
             raise RuntimeError(f"{tot['error']} series con error (ver macro.update_log); el resto quedó guardado")
     finally:

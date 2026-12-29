@@ -3,6 +3,7 @@
 Cada entrada: (code, categoría, fuente, id en la fuente, modo de revisiones, nombre, nota).
 
 Fuentes:
+- calc:  calculada con otras series (macro.calculation); no se descarga.
 - fred:  se baja de FRED/ALFRED a macro.observation.
 - eodhd: ya está en eodhd.eod_price (Monedas e índices o bulk US); no se copia, se lee de ahí ("BOLSA:CÓDIGO").
 - yahoo: lo que no está ni en FRED ni en EODHD (índice Russell 2000, ^RUT); se guarda en macro.observation.
@@ -31,6 +32,7 @@ CATEGORIES = {
     "fx": "Monedas y materias primas",
     "equity": "Mercado accionario",
     "reference": "Referencia",
+    "analysis": "Análisis (calculados)",
 }
 
 
@@ -151,6 +153,20 @@ CATALOG: list[Entry] = [
       "Para validar el puntaje de riesgo de recesión; NBER fecha las recesiones con meses de retraso."),
 ]
 
+# Series calculadas a partir de otras (fuente «calc»): no se descargan; sus valores viven en macro.calculation.
+CATALOG += [
+    E("NET_LIQUIDITY", "analysis", "calc", "NET_LIQUIDITY", "none", "Liquidez neta (proxy)",
+      "Activos de la Fed − TGA − ON RRP, en miles de millones de USD. Es una aproximación analítica, NO una medida oficial de dinero."),
+    E("DEBT_GDP", "analysis", "calc", "DEBT_GDP", "none", "Deuda federal total / PIB nominal (%)"),
+    E("DEBT_PUBLIC_GDP", "analysis", "calc", "DEBT_PUBLIC_GDP", "none", "Deuda federal en manos del público / PIB nominal (%)"),
+    E("DEFICIT_GDP", "analysis", "calc", "DEFICIT_GDP", "none", "Déficit fiscal (12 meses) / PIB nominal (%)", "Negativo = déficit."),
+    E("INTEREST_RECEIPTS", "analysis", "calc", "INTEREST_RECEIPTS", "none", "Intereses de la deuda / ingresos federales (%)"),
+    E("GROWTH_SCORE", "analysis", "calc", "GROWTH_SCORE", "none", "Régimen: puntaje de crecimiento (z)"),
+    E("INFLATION_SCORE", "analysis", "calc", "INFLATION_SCORE", "none", "Régimen: puntaje de inflación (z)"),
+    E("REGIME", "analysis", "calc", "REGIME", "none", "Régimen económico (1 Goldilocks, 2 Reflación, 3 Estanflación, 4 Recesión)"),
+    E("RECESSION_SCORE", "analysis", "calc", "RECESSION_SCORE", "none", "Puntaje de riesgo de recesión (0–100; NO es una probabilidad)"),
+]
+
 UNAVAILABLE = [
     ("ISM manufacturero y de servicios", "Licencia de ISM; no está en FRED desde 2016", "PHILLY_FED, EMPIRE_STATE"),
     ("Consumer Confidence (Conference Board)", "Licencia de Conference Board", "CONSUMER_CONF_OECD"),
@@ -160,7 +176,7 @@ UNAVAILABLE = [
     ("Put/call del mercado total (Cboe)", "Sin API gratuita fiable", "Put/call de SPY y sectores con las cadenas de Yahoo"),
 ]
 
-BY_CODE = {e.code: e for e in CATALOG}
+BY_CODE = {e.code: e for e in CATALOG}  # (después de agregar las calculadas)
 assert len(BY_CODE) == len(CATALOG), "código repetido en el catálogo"
 assert all(e.category in CATEGORIES for e in CATALOG)
 assert all(e.vintage in ("full", "current", "none") for e in CATALOG)
