@@ -101,6 +101,16 @@ def interest_receipts(interest_bn: pd.Series, receipts_mn: pd.Series) -> pd.Seri
 Spec = tuple[str, str, str, str, Callable[[Callable[[str], pd.Series]], pd.Series]]
 
 
+def regional_pmi(*series: pd.Series, min_n: int = 2) -> pd.Series:
+    """Promedio simple, mes a mes, de las encuestas manufactureras regionales disponibles (mínimo `min_n`). Son índices de
+    difusión comparables en escala (0 = sin cambio); no se normalizan, así no hay información del futuro en el cálculo."""
+    m = [D.monthly(s, "last") for s in series if len(s)]
+    if not m:
+        return pd.Series(dtype=float)
+    df = pd.concat(m, axis=1)
+    return df.mean(axis=1)[df.count(axis=1) >= min_n].dropna()
+
+
 def specs() -> list[Spec]:
     L: list[Spec] = []
 
@@ -120,6 +130,10 @@ def specs() -> list[Spec]:
         lambda S: net_liquidity(S("FED_ASSETS"), S("TGA"), S("ON_RRP")).diff(4).dropna())
     add("NET_LIQUIDITY", "YOY", "Variación anual de la liquidez neta", "%",
         lambda S: pct_days(net_liquidity(S("FED_ASSETS"), S("TGA"), S("ON_RRP")), 364))
+    add("REGIONAL_PMI", "LEVEL", "Índice manufacturero regional compuesto (NY, Filadelfia, Dallas): sustituto del ISM, no calibrado a él", "índice de difusión",
+        lambda S: regional_pmi(S("EMPIRE_STATE"), S("PHILLY_FED"), S("DALLAS_FED")))
+    add("REGIONAL_PMI", "MA3", "Índice manufacturero regional compuesto, media de 3 meses", "índice de difusión",
+        lambda S: regional_pmi(S("EMPIRE_STATE"), S("PHILLY_FED"), S("DALLAS_FED")).rolling(3).mean().dropna())
     # B. Laboral
     add("INITIAL_CLAIMS", "MA4", "Solicitudes iniciales, media de 4 semanas", "personas", lambda S: S("INITIAL_CLAIMS").rolling(4).mean().dropna())
     add("CONT_CLAIMS", "MA4", "Solicitudes continuas, media de 4 semanas", "personas", lambda S: S("CONT_CLAIMS").rolling(4).mean().dropna())

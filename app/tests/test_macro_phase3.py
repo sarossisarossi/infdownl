@@ -51,6 +51,15 @@ def test_net_liquidity_units_and_missing_rrp():
                            pd.Series([5.0], index=[pd.Timestamp("2013-09-23")])).iloc[0] == pytest.approx(2200)
 
 
+def test_regional_pmi_needs_two_surveys_and_does_not_normalize():
+    a = ser([10.0, 20.0, 30.0], "2020-01-01")
+    b = ser([0.0, 10.0], "2020-02-01")
+    c = ser([], "2020-01-01")
+    r = C.regional_pmi(a, b, c)
+    assert r.index[0] == pd.Timestamp("2020-02-01") and r.tolist() == [10.0, 20.0]  # enero: solo una encuesta → no hay valor
+    assert C.regional_pmi(a, min_n=1).tolist() == [10.0, 20.0, 30.0] and C.regional_pmi().empty
+
+
 def test_fiscal_ratios():
     q = pd.date_range("2025-01-01", periods=4, freq="QS")
     assert C.ratio_quarterly(ser([30_000_000.0] * 4, "2025-01-01", "QS"), ser([30_000.0] * 4, "2025-01-01", "QS")).iloc[0] == pytest.approx(100.0)

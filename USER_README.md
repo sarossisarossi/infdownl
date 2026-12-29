@@ -1132,6 +1132,27 @@ AUC 0,89 para «recesión en curso o dentro de 6 meses»; con solo vintages real
 la señal llega con la recesión (no la anticipa); en 2001 y 2008 aparece entre 0 y 2 meses antes o al inicio. Hay 14 meses
 sobre 50 fuera de las recesiones (falsas alarmas).
 
+### Página `/macro` (fase 4)
+
+Se abre en `http://localhost:5173/macro` (misma app; enlace «← mdhub» para volver). Tiene dos pestañas.
+
+**Macro dashboard.** Régimen actual (cuadrante crecimiento/inflación con la huella de los últimos 12 meses y sus componentes),
+puntaje de recesión con su historia, validación y componentes, la lectura de liquidez y tarjetas por categoría (liquidez,
+inflación, empleo, crecimiento, tasas y condiciones financieras, mercado/dólar/oro). Cada tarjeta muestra el último valor,
+el anterior y su cambio, fecha del dato, fecha de primera publicación, tendencia (▲▼ contra 3 observaciones atrás; no
+dice si es bueno o malo), fuente y frecuencia; las series de ingreso de precios (IPC, M2…) se muestran como variación
+anual. Clic en una tarjeta la abre en el explorador.
+
+**Research dashboard.** Lista con búsqueda y filtro por categoría; hasta 6 series a la vez; períodos 1/5/10/20 años o todo;
+transformaciones (nivel, variación anual, variación del período, diferencia); base 100; sombreado de recesiones NBER;
+descarga CSV; comparaciones históricas listas (M2 vs S&P 500, liquidez neta vs S&P 500, curva vs desempleo, inflación vs
+tasa de la Fed, dólar vs oro, tasa 10 años vs inflación implícita, HY vs VIX, puntaje de recesión vs desempleo). No hay doble eje:
+con escalas muy distintas se avisa y se usa base 100 o variación anual. Ficha del indicador (descripción, fuente,
+próxima publicación, revisiones primera publicación → vigente, cálculos que se pueden agregar) y calendario económico.
+
+**API** (`/api/macro/…`): `dashboard`; `indicators` y `indicators/{code}`; `observations?codes=CPI,M2.YOY&start=&end=&transform=level|yoy|pct|diff&asof=&limit=&offset=&max_points=&format=csv`
+(`CODIGO.CALCULO` pide un cálculo; `asof` entrega lo que se sabía ese día).
+
 **Punto en el tiempo.** Para una fecha solo entra lo publicado hasta ese día (con las revisiones conocidas entonces); las
 series de mercado se consideran publicadas el día hábil siguiente. Hay dos variantes: `strict` (solo vintages de ALFRED;
 solicitudes desde 2009, Filadelfia desde 2015) y `approx` (donde ALFRED no llega, usa el rezago típico de publicación con

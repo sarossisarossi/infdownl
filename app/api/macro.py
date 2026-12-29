@@ -1,7 +1,7 @@
 """Módulo Macro: catálogo, actualización (job macro_update) e historial. El resto de la API llega en la fase 4."""
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -222,6 +222,188 @@ def recession_risk(months: int = 360, variant: str = "approx", db: Session = Dep
             "method": "Promedio ponderado del riesgo (0–100) de 7 indicadores; cada uno es lineal entre un valor «sin riesgo» y uno de «riesgo máximo» "
                       "(ver los umbrales en la tabla). NO es una probabilidad de recesión: no está calibrado. Validación contra las recesiones NBER "
                       "con datos punto en el tiempo; ISM se sustituye por la encuesta de Filadelfia."}
+
+
+# ---- fase 4: tablero, ficha de indicador y observaciones ----------------------------------------------------------------
+# (código, modo): level = el valor; yoy = variación anual %; chg = cambio respecto de la observación anterior.
+DASH = [
+    ("liquidity", [("NET_LIQUIDITY", "level"), ("M2", "yoy"), ("FED_ASSETS", "yoy"), ("RESERVES", "level"), ("ON_RRP", "level"), ("TGA", "level"), ("FED_FUNDS", "level")]),
+    ("inflation", [("CPI", "yoy"), ("CORE_CPI", "yoy"), ("PCE", "yoy"), ("CORE_PCE", "yoy"), ("PPI", "yoy"), ("BREAKEVEN_10Y", "level"), ("WTI", "level")]),
+    ("labor", [("UNEMPLOYMENT", "level"), ("PAYROLLS", "chg"), ("INITIAL_CLAIMS", "level"), ("CONT_CLAIMS", "level"), ("JOLTS_OPENINGS", "level"), ("HOURLY_EARNINGS", "yoy"), ("PARTICIPATION", "level")]),
+    ("growth", [("REAL_GDP", "yoy"), ("INDUSTRIAL_PROD", "yoy"), ("RETAIL_SALES", "yoy"), ("REGIONAL_PMI", "level"), ("PHILLY_FED", "level"), ("UMICH_SENTIMENT", "level"), ("HOUSING_STARTS", "level"), ("GDPNOW", "level")]),
+    ("rates", [("UST_2Y", "level"), ("UST_10Y", "level"), ("SPREAD_10Y2Y", "level"), ("SPREAD_10Y3M", "level"), ("HY_SPREAD", "level"), ("NFCI", "level"), ("VIX", "level")]),
+    ("market", [("SP500", "level"), ("NASDAQ100", "level"), ("RUSSELL2000", "level"), ("DXY", "level"), ("GOLD", "level"), ("USDCLP", "level")]),
+]
+SECTION_NAMES = {"liquidity": "Liquidez y política monetaria", "inflation": "Inflación", "labor": "Mercado laboral", "growth": "Crecimiento y actividad",
+                 "rates": "Tasas y condiciones financieras", "market": "Mercado, dólar y oro"}
+
+
+def series_of(db: Session, code: str, approx: bool = False, asof: date | None = None):
+    """Serie vigente (o la conocida en `asof`) de un código del catálogo, o de un cálculo con la forma CODIGO.CALCULO."""
+    import pandas as pd
+
+    from app.analysis import macro_data as D
+    base, _, calc = code.partition(".")
+    e = BY_CODE.get(base)
+    if e is None:
+        raise HTTPException(404, f"indicador desconocido: {base}")
+    if calc or e.source == "calc":
+        rows = db.execute(text(
+            "SELECT c.observation_date, c.value FROM macro.calculation c JOIN macro.indicator i ON i.id = c.indicator_id "
+            "WHERE i.code = :i AND c.calculation_code = :c AND c.calculation_version = 1 AND c.value IS NOT NULL ORDER BY 1"),
+            {"i": base, "c": calc or "LEVEL"}).all()
+        if not rows:
+            raise HTTPException(404, f"{code}: sin valores calculados")
+        return pd.Series([r[1] for r in rows], index=pd.DatetimeIndex([r[0] for r in rows]), dtype=float), e
+    return D.load(db, base, approx=approx).asof(asof), e
+
+
+def transform(s, how: str):
+    import pandas as pd
+    if how == "level" or s.empty:
+        return s
+    if how == "yoy":
+        prev = s.reindex(s.index - pd.DateOffset(years=1), method="nearest", tolerance=pd.Timedelta(days=12)).values
+        return ((s / prev - 1.0) * 100.0).dropna()
+    if how == "pct":
+        return (s.pct_change() * 100.0).dropna()
+    if how == "diff":
+        return s.diff().dropna()
+    raise HTTPException(400, "transform: level | yoy | pct | diff")
+
+
+def _published(db: Session, code: str, obs: date) -> date | None:
+    """Fecha en que se publicó por primera vez esa observación (FRED con vintages); mercado: día hábil siguiente."""
+    from pandas.tseries.offsets import BDay
+    e = BY_CODE[code]
+    if e.vintage == "full" and e.source == "fred":
+        return db.execute(text("SELECT min(o.realtime_start) FROM macro.observation o JOIN macro.indicator i ON i.id = o.indicator_id "
+                               "WHERE i.code = :c AND o.observation_date = :d"), {"c": code, "d": obs}).scalar()
+    if e.vintage == "none" or e.source == "eodhd":
+        return (obs + BDay(1)).date()
+    return None
+
+
+def _card(db: Session, code: str, mode: str) -> dict | None:
+    s, e = series_of(db, code)
+    raw = s
+    s = transform(raw, "yoy" if mode == "yoy" else "diff" if mode == "chg" else "level")
+    if len(s) < 2:
+        return None
+    last, prev = float(s.iloc[-1]), float(s.iloc[-2])
+    d = s.index[-1].date()
+    tail = s.iloc[-24:]
+    ref = s.iloc[-4] if len(s) >= 4 else s.iloc[0]
+    delta = last - prev
+    scale = max(abs(prev), 1e-9)
+    ind = db.execute(text("SELECT unit_short, frequency_short, last_success_at FROM macro.indicator WHERE code = :c"), {"c": code}).first()
+    unit = {"yoy": "% anual", "chg": (ind[0] or "") + " (cambio)"}.get(mode, (ind[0] if ind else None) or "")
+    return {"code": code, "name": e.name, "mode": mode, "unit": unit, "frequency": ind[1] if ind else None, "source": e.source, "source_id": e.source_id,
+            "latest": last, "previous": prev, "change": delta, "change_pct": None if mode != "level" or prev == 0 else delta / scale * 100.0,
+            "obs_date": d, "prev_date": s.index[-2].date(), "published": _published(db, code, d), "last_download": ind[2] if ind else None,
+            "trend": "up" if last > float(ref) else "down" if last < float(ref) else "flat",
+            "spark": [{"date": i.date(), "value": float(v)} for i, v in tail.items()]}
+
+
+@router.get("/dashboard")
+def dashboard(db: Session = Depends(get_db)) -> dict:
+    """Todo lo del tablero «Macro dashboard» en una sola llamada."""
+    from app.analysis import macro_regime as R
+    vints = _vints(False)
+    regime = R.regime_at(vints, None)
+    rec = R.recession_at(vints, None)
+    hist = {r["date"]: r["value"] for r in _calc_series(db, "RECESSION_SCORE", "LEVEL", date(date.today().year - 15, 1, 1))}
+    reg_hist = {r["date"]: r["value"] for r in _calc_series(db, "REGIME", "LEVEL", date(date.today().year - 15, 1, 1))}
+    sections = []
+    for key, items in DASH:
+        cards = [c for c in (_card(db, code, mode) for code, mode in items) if c]
+        sections.append({"key": key, "name": SECTION_NAMES[key], "cards": cards})
+    problems = db.execute(text("SELECT count(*) FROM macro.indicator WHERE active AND last_error IS NOT NULL")).scalar()
+    last = db.execute(text("SELECT max(last_success_at) FROM macro.indicator")).scalar()
+    return {"as_of": date.today(), "last_update": last, "series_with_error": problems, "regime": regime, "regimes": R.REGIMES,
+            "regime_history": [{"date": d, "regime": int(v)} for d, v in sorted(reg_hist.items())],
+            "recession": rec, "recession_history": [{"date": d, "value": v} for d, v in sorted(hist.items())],
+            "sections": sections}
+
+
+@router.get("/indicators/{code}")
+def indicator_detail(code: str, db: Session = Depends(get_db)) -> dict:
+    """Ficha de un indicador: metadatos, último valor, revisiones, cálculos disponibles y próxima publicación."""
+    e = BY_CODE.get(code)
+    if e is None:
+        raise HTTPException(404, f"indicador desconocido: {code}")
+    m = db.execute(text("SELECT i.*, r.name AS release_name, r.id AS rid FROM macro.indicator i LEFT JOIN macro.release r ON r.id = i.release_id WHERE i.code = :c"),
+                   {"c": code}).mappings().first()
+    if m is None:
+        raise HTTPException(404, f"{code} aún no está creado en la base")
+    s, _ = series_of(db, code)
+    out = {k: m[k] for k in ("code", "name", "description", "category", "country", "source", "source_series_id", "unit", "unit_short", "frequency",
+                              "frequency_short", "seasonal_adjustment", "vintage_mode", "note", "observation_start", "observation_end",
+                              "source_last_updated", "last_success_at", "last_error", "release_name")}
+    out["n_observations"] = int(len(s))
+    out["latest"] = {"date": s.index[-1].date(), "value": float(s.iloc[-1]), "published": _published(db, code, s.index[-1].date())} if len(s) else None
+    nxt = None
+    if m["rid"]:
+        nxt = db.execute(text("SELECT min(date) FROM macro.release_date WHERE release_id = :r AND date >= :t"), {"r": m["rid"], "t": date.today()}).scalar()
+    out["next_release"] = nxt  # null = FRED aún no la anuncia (no se estima)
+    out["point_in_time"] = e.vintage == "full"
+    from app.analysis.macro_calc import meta
+    mt = meta()
+    out["calculations"] = [{"code": c, "series": f"{code}.{c}", "description": (mt.get((code, c)) or (None, None))[0], "unit": (mt.get((code, c)) or (None, None))[1]}
+                           for (c,) in db.execute(text(
+                               "SELECT DISTINCT c.calculation_code FROM macro.calculation c JOIN macro.indicator i ON i.id = c.indicator_id "
+                               "WHERE i.code = :c AND c.calculation_version = 1 ORDER BY 1"), {"c": code}).all()]
+    # revisiones: de las últimas 12 observaciones, primera publicación vs valor vigente
+    if e.vintage == "full" and e.source == "fred":
+        rows = db.execute(text(
+            "SELECT o.observation_date, count(*) AS n, (array_agg(o.value ORDER BY o.realtime_start))[1] AS first_value, "
+            "(array_agg(o.value ORDER BY o.realtime_start DESC))[1] AS current_value, min(o.realtime_start) AS published "
+            "FROM macro.observation o JOIN macro.indicator i ON i.id = o.indicator_id WHERE i.code = :c AND o.observation_date >= :d "
+            "GROUP BY 1 ORDER BY 1 DESC LIMIT 12"), {"c": code, "d": s.index[-1].date().replace(year=s.index[-1].year - 3) if len(s) else date(1990, 1, 1)}).mappings().all()
+        out["revisions"] = [dict(r) for r in rows]
+    else:
+        out["revisions"] = []
+    return out
+
+
+@router.get("/observations")
+def observations(codes: str, start: date | None = None, end: date | None = None, transform_: str = Query("level", alias="transform"),
+                 asof: date | None = None, max_points: int | None = None, limit: int = 20000, offset: int = 0,
+                 format: str = "json", db: Session = Depends(get_db)):
+    """Valores de una o más series (códigos separados por coma; `M2.YOY` = cálculo). transform: level|yoy|pct|diff.
+    asof = lo que se sabía ese día (punto en el tiempo; solo series con vintages). max_points reduce para graficar (conserva el último)."""
+    import csv
+    import io
+
+    out: dict = {}
+    for code in [c.strip() for c in codes.split(",") if c.strip()][:12]:
+        s, e = series_of(db, code, asof=asof)
+        s = transform(s, transform_)
+        if start:
+            s = s[s.index >= str(start)]
+        if end:
+            s = s[s.index <= str(end)]
+        total = len(s)
+        s = s.iloc[max(offset, 0): max(offset, 0) + max(1, min(limit, 50000))]
+        if max_points and len(s) > max_points > 2:
+            step = len(s) / max_points
+            idx = sorted({int(i * step) for i in range(max_points)} | {len(s) - 1})
+            s = s.iloc[idx]
+        out[code] = {"name": e.name, "unit": db.execute(text("SELECT unit_short FROM macro.indicator WHERE code = :c"), {"c": code.partition(".")[0]}).scalar(), "total": total,
+                     "points": [{"date": i.date(), "value": float(v)} for i, v in s.items()],
+                     "point_in_time": e.vintage == "full" if asof else None}
+    if format == "csv":
+        rows = {}
+        for code, v in out.items():
+            for p in v["points"]:
+                rows.setdefault(p["date"], {})[code] = p["value"]
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["date", *out])
+        for d in sorted(rows):
+            w.writerow([d.isoformat(), *[rows[d].get(c, "") for c in out]])
+        return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="macro.csv"'})
+    return {"transform": transform_, "asof": asof, "series": out}
 
 
 @router.get("/update-history")

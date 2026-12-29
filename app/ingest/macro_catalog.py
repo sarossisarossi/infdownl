@@ -80,6 +80,8 @@ CATALOG: list[Entry] = [
       "Sustituto del ISM manufacturero (el ISM no está en FRED por licencia)."),
     E("EMPIRE_STATE", "growth", "fred", "GACDISA066MSFRBNY", "full", "Encuesta manufacturera Empire State (Fed de Nueva York)",
       "Sustituto del ISM manufacturero."),
+    E("DALLAS_FED", "growth", "fred", "BACTSAMFRBDAL", "full", "Encuesta manufacturera Fed de Dallas (actividad general, Texas)",
+      "Sustituto del ISM manufacturero. Desde 2004."),
     E("INDUSTRIAL_PROD", "growth", "fred", "INDPRO", "full", "Producción industrial"),
     E("CAPACITY_UTIL", "growth", "fred", "TCU", "full", "Utilización de capacidad"),
     E("RETAIL_SALES", "growth", "fred", "RSAFS", "full", "Ventas minoristas y de alimentos"),
@@ -157,6 +159,9 @@ CATALOG: list[Entry] = [
 CATALOG += [
     E("NET_LIQUIDITY", "analysis", "calc", "NET_LIQUIDITY", "none", "Liquidez neta (proxy)",
       "Activos de la Fed − TGA − ON RRP, en miles de millones de USD. Es una aproximación analítica, NO una medida oficial de dinero."),
+    E("REGIONAL_PMI", "analysis", "calc", "REGIONAL_PMI", "none", "Índice manufacturero regional compuesto (sustituto del ISM)",
+      "Promedio simple de las encuestas manufactureras de los Fed de Nueva York, Filadelfia y Dallas (índices de difusión, 0 = sin cambio), "
+      "exigiendo al menos 2. NO es el ISM (50 = sin cambio) ni está calibrado a él; Richmond y Kansas City no están en FRED."),
     E("DEBT_GDP", "analysis", "calc", "DEBT_GDP", "none", "Deuda federal total / PIB nominal (%)"),
     E("DEBT_PUBLIC_GDP", "analysis", "calc", "DEBT_PUBLIC_GDP", "none", "Deuda federal en manos del público / PIB nominal (%)"),
     E("DEFICIT_GDP", "analysis", "calc", "DEFICIT_GDP", "none", "Déficit fiscal (12 meses) / PIB nominal (%)", "Negativo = déficit."),
@@ -168,7 +173,7 @@ CATALOG += [
 ]
 
 UNAVAILABLE = [
-    ("ISM manufacturero y de servicios", "Licencia de ISM; no está en FRED desde 2016", "PHILLY_FED, EMPIRE_STATE"),
+    ("ISM manufacturero y de servicios", "Licencia de ISM; no está en FRED desde 2016", "REGIONAL_PMI (NY, Filadelfia, Dallas), PHILLY_FED, EMPIRE_STATE"),
     ("Consumer Confidence (Conference Board)", "Licencia de Conference Board", "CONSUMER_CONF_OECD"),
     ("Leading Economic Index (Conference Board)", "Licencia de Conference Board", "LEADING_OECD"),
     ("Ventas de casas usadas completas (NAR)", "FRED muestra solo 12 meses", "EXISTING_HOME_SALES (12 meses)"),
