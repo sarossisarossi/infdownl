@@ -55,6 +55,7 @@ class JobType(str, enum.Enum):
     afp_consolidate = "afp_consolidate"
     afp_agregada = "afp_agregada"
     analisis_monto = "analisis_monto"
+    macro_update = "macro_update"
 
 
 class JobStatus(str, enum.Enum):
@@ -918,3 +919,123 @@ class AutomationTask(Base):
     days: Mapped[str] = mapped_column(String(32))
     params: Mapped[dict] = mapped_column(JSON, default=dict)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+# ---- Módulo Macro (esquema macro; ver app/ingest/macro.py y docs en USER_README.md) ---------------------------------
+class MacroSource(Base):
+    __tablename__ = "source"
+    __table_args__ = {"schema": "macro"}
+
+    code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    url: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class MacroRelease(Base):
+    """Publicación de FRED (p. ej. «Employment Situation»), con su calendario en macro.release_date."""
+
+    __tablename__ = "release"
+    __table_args__ = {"schema": "macro"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)  # release_id de FRED
+    name: Mapped[str] = mapped_column(String(256))
+    link: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MacroReleaseDate(Base):
+    __tablename__ = "release_date"
+    __table_args__ = {"schema": "macro"}
+
+    release_id: Mapped[int] = mapped_column(ForeignKey("macro.release.id"), primary_key=True)
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MacroIndicator(Base):
+    """Metadatos de un indicador. Las fuentes eodhd no se copian: sus valores se leen de eodhd.eod_price."""
+
+    __tablename__ = "indicator"
+    __table_args__ = {"schema": "macro"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(48), unique=True)
+    name: Mapped[str] = mapped_column(String(256))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category: Mapped[str] = mapped_column(String(24))
+    country: Mapped[str] = mapped_column(String(8), default="US")
+    source: Mapped[str] = mapped_column(ForeignKey("macro.source.code"))
+    source_series_id: Mapped[str] = mapped_column(String(64))
+    unit: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    unit_short: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    frequency: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    frequency_short: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    seasonal_adjustment: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    vintage_mode: Mapped[str] = mapped_column(String(8))  # full | current | none
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    release_id: Mapped[int | None] = mapped_column(ForeignKey("macro.release.id"), nullable=True)
+    observation_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    observation_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    source_last_updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MacroObservation(Base):
+    """Un valor con el período en que estuvo vigente (modelo ALFRED). Una revisión agrega una fila; la anterior solo
+    cierra su realtime_end. El valor vigente tiene realtime_end = 9999-12-31; el primer realtime_start de una fecha
+    es su publicación."""
+
+    __tablename__ = "observation"
+    __table_args__ = {"schema": "macro"}
+
+    indicator_id: Mapped[int] = mapped_column(ForeignKey("macro.indicator.id"), primary_key=True)
+    observation_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    realtime_start: Mapped[date] = mapped_column(Date, primary_key=True)
+    realtime_end: Mapped[date] = mapped_column(Date)
+    value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MacroCalculation(Base):
+    """Indicadores calculados (fase 3), separados de las observaciones crudas y versionados."""
+
+    __tablename__ = "calculation"
+    __table_args__ = {"schema": "macro"}
+
+    indicator_id: Mapped[int] = mapped_column(ForeignKey("macro.indicator.id"), primary_key=True)
+    calculation_code: Mapped[str] = mapped_column(String(48), primary_key=True)
+    calculation_version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    observation_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class MacroUpdateLog(Base):
+    __tablename__ = "update_log"
+    __table_args__ = {"schema": "macro"}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    indicator_code: Mapped[str] = mapped_column(String(48))
+    source: Mapped[str] = mapped_column(String(16))
+    mode: Mapped[str] = mapped_column(String(16))  # initial | incremental | metadata
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    obs_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    obs_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    rows_received: Mapped[int] = mapped_column(Integer, default=0)
+    rows_new: Mapped[int] = mapped_column(Integer, default=0)
+    rows_revised: Mapped[int] = mapped_column(Integer, default=0)
+    rows_closed: Mapped[int] = mapped_column(Integer, default=0)
+    rows_conflict: Mapped[int] = mapped_column(Integer, default=0)
+    rows_failed: Mapped[int] = mapped_column(Integer, default=0)
+    api_calls: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16))  # ok | skipped | error
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+

@@ -1058,6 +1058,37 @@ del día, los strikes con más volumen nuevo y el OI y la IV ATM por pasada.
   sesgo, no el dato de agresor real: Yahoo entrega solo el último trade de cada contrato.
 - El OI no cambia durante la sesión; lo que se mueve es el precio y el volumen.
 
+## Macro (página `/macro`, en construcción)
+
+Módulo de datos macroeconómicos de EE. UU. FRED es la fuente central; los precios de mercado (DXY, monedas, oro, plata,
+cobre, S&P 500, Nasdaq 100, Dow Jones, IWM, VIX) se leen de lo que ya baja EODHD, sin copiarlos. El índice Russell 2000
+viene de Yahoo (`^RUT`; EODHD no lo tiene) y se guarda en `macro.observation`.
+
+**Clave.** `FRED_API_KEY` en `.env` (gratis, en fred.stlouisfed.org › My Account › API Keys). Nunca se muestra.
+Configurable también: `MACRO_HISTORY_START` (por omisión 1990-01-01) y `FRED_MAX_REQUESTS_PER_MINUTE` (100; FRED permite 120).
+
+**Catálogo.** `app/ingest/macro_catalog.py`: 83 indicadores (69 de FRED, 14 de EODHD) en 9 categorías, con su código
+FRED y una nota cuando hay sustituto o limitación. No disponibles gratis y su sustituto: ISM → encuestas de la Fed de
+Filadelfia y Nueva York; Consumer Confidence y Leading Index de Conference Board → los de la OCDE; ventas de casas usadas
+de NAR → solo 12 meses en FRED; spreads ICE BofA → FRED limita a ~3 años (para historia larga: BAA10Y y AAA10Y de
+Moody's). La confianza del consumidor de la OCDE dejó de actualizarse en ene-2024.
+
+**Revisiones (modelo ALFRED).** Cada valor se guarda con el período en que estuvo vigente (`realtime_start`,
+`realtime_end`). Una revisión agrega una fila y cierra la anterior el día antes: nada se pisa.
+- `full`: todos los vintages de ALFRED (empleo, IPC, PIB, ventas…). Se puede saber qué se sabía en cada fecha.
+- `current`: valor vigente, y desde la primera descarga cada revisión (NFCI y series OCDE, que revisan toda su historia).
+- `none`: mercado diario sin revisiones (tasas, spreads, petróleo); se asume publicado el día hábil siguiente.
+- Fecha de publicación de una observación = su primer `realtime_start` (vista `macro.observation_first`). Para
+  observaciones anteriores al primer vintage de ALFRED esa fecha es la del primer vintage, no la real: se marca.
+- **Backtests:** usar solo valores con `realtime_start` ≤ la fecha simulada; nunca `observation_latest`.
+
+**Tablas** (esquema `macro`): `source`, `indicator`, `observation`, `calculation`, `release`, `release_date`, `update_log`;
+vistas `observation_latest` y `observation_first`.
+
+**Actualizar.** `POST /api/macro/update` (todo, o `{"category": "labor"}`), `POST /api/macro/update/{code}`; corre como
+job `macro_update` (pestaña Jobs) y no se solapa con otro. Solo baja una serie si FRED la actualizó después de la última
+descarga buena. Historial por serie: `GET /api/macro/update-history`.
+
 ## Configuración (descargas automáticas)
 
 Botón **⚙ Configuración** arriba a la derecha. Todas las horas son de Chile (America/Santiago) y siguen el cambio de hora.

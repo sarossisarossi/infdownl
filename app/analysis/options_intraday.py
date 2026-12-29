@@ -3,20 +3,22 @@
 Estimación de agresor: entre dos pasadas, el volumen de un contrato que subió se atribuye a compra o venta según
 dónde cayó el último precio operado dentro del bid/ask (más cerca del ask: compra; más cerca del bid: venta). Es
 una aproximación: Yahoo entrega solo el último trade de cada contrato, no todos, y el bid/ask es el de la pasada
-nueva. Sirve como señal de sesgo, no como dato de agresor real.
+nueva. Sirve como señal de sesgo, no como dato de agresor real. Yahoo entrega las opciones con ~15 minutos de
+retraso: una pasada de las 10:00 muestra el mercado de ~09:45, y la de la apertura trae casi todo sin bid/ask.
 """
-from datetime import datetime, timedelta
+from datetime import datetime
 
 BUY, SELL, MID, UNK = "buy", "sell", "mid", "unk"
 LEAN = 0.3  # posición del último precio en el spread: ≥ 1−LEAN compra, ≤ LEAN venta
-TOL = timedelta(seconds=90)  # el último trade debe ser posterior a la pasada previa (con holgura)
 
 
-def side(last, bid, ask, last_trade_at, t_prev: datetime | None, t_now: datetime) -> str:
-    """Lado estimado del volumen nuevo de un contrato entre dos pasadas."""
+def side(last, bid, ask, last_trade_at, prev_trade_at: datetime | None) -> str:
+    """Lado estimado del volumen nuevo de un contrato entre dos pasadas. El trade es nuevo si es posterior al último
+    trade de ese contrato en la pasada anterior (Yahoo entrega las opciones con ~15 min de retraso: no se compara con
+    la hora de captura)."""
     if last is None or bid is None or ask is None or ask <= bid or ask <= 0:
         return UNK
-    if last_trade_at is None or (t_prev is not None and last_trade_at < t_prev - TOL) or last_trade_at > t_now + TOL:
+    if last_trade_at is None or (prev_trade_at is not None and last_trade_at <= prev_trade_at):
         return UNK  # el último trade no es de este intervalo: no se sabe a qué precio se operó lo nuevo
     pos = (last - bid) / (ask - bid)
     if pos >= 1 - LEAN:
@@ -48,7 +50,7 @@ def flows(captures: list[dict]) -> dict:
             inc = (r["volume"] or 0) - ((p["volume"] or 0) if p else 0)
             if inc <= 0:
                 continue
-            sd = side(r["last"], r["bid"], r["ask"], r["last_trade_at"], prev["t"], cur["t"])
+            sd = side(r["last"], r["bid"], r["ask"], r["last_trade_at"], p["last_trade_at"] if p else None)
             for z in zone(r["type"], r["strike"], cur["price"]):
                 acc.setdefault(z, {BUY: 0, SELL: 0, MID: 0, UNK: 0})[sd] += inc
             ps = per_strike.setdefault(k, {BUY: 0, SELL: 0, MID: 0, UNK: 0, "vol": 0})

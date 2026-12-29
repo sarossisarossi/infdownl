@@ -15,14 +15,15 @@ def row(t, k, vol, last, bid=1.0, ask=2.0, lt=None):
 
 
 def test_side_by_position_in_spread():
-    t1 = T0 + timedelta(minutes=15)
-    ok = T0 + timedelta(minutes=5)
-    assert I.side(1.9, 1.0, 2.0, ok, T0, t1) == I.BUY
-    assert I.side(1.1, 1.0, 2.0, ok, T0, t1) == I.SELL
-    assert I.side(1.5, 1.0, 2.0, ok, T0, t1) == I.MID
-    assert I.side(1.9, 1.0, 2.0, T0 - timedelta(minutes=30), T0, t1) == I.UNK  # último trade anterior al intervalo
-    assert I.side(None, 1.0, 2.0, ok, T0, t1) == I.UNK
-    assert I.side(1.5, 2.0, 2.0, ok, T0, t1) == I.UNK
+    prev = T0 - timedelta(minutes=20)  # último trade del contrato en la pasada anterior
+    ok = T0 - timedelta(minutes=10)    # posterior: nuevo (aunque sea anterior a la hora de captura, por el retraso de Yahoo)
+    assert I.side(1.9, 1.0, 2.0, ok, prev) == I.BUY
+    assert I.side(1.1, 1.0, 2.0, ok, prev) == I.SELL
+    assert I.side(1.5, 1.0, 2.0, ok, prev) == I.MID
+    assert I.side(1.9, 1.0, 2.0, prev, prev) == I.UNK  # el mismo trade de antes: no es de este intervalo
+    assert I.side(1.9, 1.0, 2.0, ok, None) == I.BUY    # sin trade previo
+    assert I.side(None, 1.0, 2.0, ok, prev) == I.UNK
+    assert I.side(1.5, 2.0, 2.0, ok, prev) == I.UNK
 
 
 def test_flows_zones_and_only_positive_increments():

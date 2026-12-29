@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     eodhd_max_requests_per_minute: int = 950
     # Descargas de precios en paralelo (~1,7 s por ticker largo: 16 hilos ≈ 550/min; el limitador pone el techo).
     eodhd_eod_workers: int = 16
+    # FRED (St. Louis Fed), módulo Macro. FRED_API_KEY en .env; nunca se muestra ni se registra.
+    fred_api_key: str | None = None
+    # FRED permite 120 llamadas por minuto por clave; se deja margen.
+    fred_max_requests_per_minute: int = 100
+    # Desde cuándo se baja la historia de las series macro (configurable: MACRO_HISTORY_START).
+    macro_history_start: str = "1990-01-01"
 
 
 @lru_cache

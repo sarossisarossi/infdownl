@@ -160,6 +160,7 @@ export function OpcionesIntradiaPage() {
       <p className="muted" style={{ marginTop: 0 }}>
         Pasadas cada 15 minutos de las cadenas de Yahoo en horario de mercado (hora de Nueva York). Se conservan 30 días. El OI de Yahoo cambia una vez al día,
         no durante la sesión; lo que se mueve en el día es el precio y el volumen. El lado compra/venta es una estimación.
+        Yahoo entrega las opciones con unos 15 minutos de retraso: la hora es la de la captura, y la pasada de la apertura trae casi todo sin bid/ask.
       </p>
       <div style={{ display: 'flex', gap: '0.9rem', flexWrap: 'wrap', alignItems: 'center' }}>
         <label>Símbolo{' '}

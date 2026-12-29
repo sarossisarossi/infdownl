@@ -654,3 +654,26 @@ def automation(ctx: JobContext, task: str) -> None:
     from app.jobs import automation as A
 
     A.run_task(ctx, task)
+
+
+_macro_lock = threading.Lock()
+
+
+@register(JobType.macro_update)
+def macro_update(ctx: JobContext, codes: list[str] | None = None, category: str | None = None, force: bool = False) -> None:
+    """Módulo Macro: actualiza el catálogo y baja de FRED lo nuevo o revisado (todo, una categoría o códigos)."""
+    from app.ingest import macro as M
+
+    if not _macro_lock.acquire(blocking=False):
+        ctx.log("ya hay una actualización macro en curso; esta ejecución no hace nada")
+        return
+    db = SessionLocal()
+    try:
+        tot = M.run(db, codes=codes, category=category, force=force, job_id=ctx.job_id, log=ctx.log,
+                    progress=ctx.set_progress, cancelled=ctx.is_cancelled)
+        if tot["error"]:
+            raise RuntimeError(f"{tot['error']} series con error (ver macro.update_log); el resto quedó guardado")
+    finally:
+        db.close()
+        _macro_lock.release()
+
