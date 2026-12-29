@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import LineChart, { type LSeries } from './LineChart'
-import { SERIES_COLORS, fmt, macroApi, type Calendar, type IndicatorDetail, type IndicatorRow, type ObsSeries } from './macroApi'
+import { SERIES_COLORS, fmt, macroApi, type Calendar, type EcoEvent, type IndicatorDetail, type IndicatorRow, type ObsSeries } from './macroApi'
 
 const PERIODS: { id: string; label: string; years: number | null }[] = [
   { id: '1y', label: '1 a', years: 1 }, { id: '5y', label: '5 a', years: 5 }, { id: '10y', label: '10 a', years: 10 },
@@ -40,12 +40,15 @@ export default function MacroResearch({ initial }: { initial?: string }) {
   const [shade, setShade] = useState<{ from: string; to: string }[]>([])
   const [detail, setDetail] = useState<IndicatorDetail | null>(null)
   const [cal, setCal] = useState<Calendar | null>(null)
+  const [evs, setEvs] = useState<EcoEvent[]>([])
   const [err, setErr] = useState<string | null>(null)
 
   useEffect(() => {
     macroApi.indicators().then((r) => setRows(r.indicators)).catch((e) => setErr(String(e)))
     macroApi.categories().then((r) => setCats(r.categories)).catch(() => undefined)
     macroApi.calendar().then(setCal).catch(() => undefined)
+    const t = new Date(), e = new Date(); e.setDate(e.getDate() + 21); t.setDate(t.getDate() - 2)
+    macroApi.events(t.toISOString().slice(0, 10), e.toISOString().slice(0, 10), 'high').then((r) => setEvs(r.events)).catch(() => undefined)
   }, [])
   useEffect(() => { if (initial) setSel([initial]) }, [initial])
 
@@ -196,6 +199,18 @@ export default function MacroResearch({ initial }: { initial?: string }) {
                 {cal.releases.map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.last ?? '—'}</td><td>{r.next ?? <span className="muted">aún no anunciada</span>}</td></tr>)}
               </tbody>
             </table>
+            {evs.length > 0 && (
+              <>
+                <h4 style={{ margin: '.6rem 0 .2rem' }}>Próximos eventos de alta importancia (EODHD, hora de Chile)</h4>
+                <table className="mc-table">
+                  <thead><tr><th>Fecha</th><th>Evento</th><th>Período</th><th>Dato</th><th>Consenso</th><th>Anterior</th></tr></thead>
+                  <tbody>{evs.map((e) => (
+                    <tr key={e.id}><td>{new Date(e.event_at).toLocaleString('es-CL', { timeZone: 'America/Santiago', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
+                      <td>{e.type}{e.comparison ? ` (${e.comparison})` : ''}</td><td>{e.period ?? ''}</td><td>{fmt(e.actual)}</td>
+                      <td>{e.estimate === null ? <span className="muted">sin consenso</span> : fmt(e.estimate)}</td><td>{fmt(e.previous)}</td></tr>))}</tbody>
+                </table>
+              </>
+            )}
             <p className="mc-note">FRED anuncia las fechas solo unas semanas antes; las no anunciadas no se estiman. {cal.consensus}</p>
           </div>
         )}

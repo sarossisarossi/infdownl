@@ -48,6 +48,12 @@ export interface Calendar {
   events: { date: string; kind: 'release' | 'fomc'; name: string; note?: string | null; upcoming: boolean }[]
   releases: { name: string; last: string | null; next: string | null }[]
 }
+export interface EcoEvent {
+  id: string; type: string; comparison: string | null; period: string | null; event_at: string; actual: number | null; estimate: number | null
+  previous: number | null; importance: string | null; unit: string | null; scale: string | null; status: string | null; surprise: number | null
+}
+export interface SurpriseRow { type: string; name: string; latest: { period: string | null; event_at: string; actual: number; estimate: number | null; previous: number | null; surprise: number | null } | null
+  n_with_consensus: number; beat: number; miss: number; in_line: number }
 export interface Liquidity { reading: string | null; method: string; net_liquidity: { date: string | null; latest: number | null; change_4w: number | null; yoy: number | null } }
 
 async function get<T>(path: string): Promise<T> {
@@ -64,6 +70,8 @@ export const macroApi = {
   indicators: () => get<{ indicators: IndicatorRow[] }>('/indicators'),
   categories: () => get<{ categories: Record<string, string> }>('/categories'),
   indicator: (code: string) => get<IndicatorDetail>(`/indicators/${encodeURIComponent(code)}`),
+  events: (start: string, end: string, importance = 'high,medium') => get<{ events: EcoEvent[]; note: string }>(`/events?start=${start}&end=${end}&importance=${importance}`),
+  surprises: (n = 6) => get<{ surprises: SurpriseRow[]; note: string }>(`/surprises?n=${n}`),
   calendar: () => get<Calendar>('/calendar?days=45&back=7'),
   observations: (codes: string[], o: { start?: string; transform?: string; maxPoints?: number } = {}) => {
     const q = new URLSearchParams({ codes: codes.join(','), transform: o.transform ?? 'level', max_points: String(o.maxPoints ?? 1200) })

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import LineChart, { Spark } from './LineChart'
-import { fmt, macroApi, type Card, type Dashboard, type Liquidity, type RecessionRisk, type RegimeComp, type RegimeRow } from './macroApi'
+import { fmt, macroApi, type SurpriseRow, type Card, type Dashboard, type Liquidity, type RecessionRisk, type RegimeComp, type RegimeRow } from './macroApi'
 
 const ARROW = { up: '▲', down: '▼', flat: '■' } as const
 const MODE_LABEL = { level: '', yoy: 'var. anual', chg: 'cambio' } as const
@@ -125,17 +125,39 @@ function RecessionPanel({ d, rr }: { d: Dashboard; rr: RecessionRisk | null }) {
   )
 }
 
+function SurprisePanel({ rows }: { rows: SurpriseRow[] }) {
+  const shown = rows.filter((r) => r.latest)
+  if (!shown.length) return null
+  return (
+    <div className="mc-panel" style={{ marginBottom: '.8rem' }}>
+      <h3>Sorpresas: dato publicado menos consenso <span className="muted" style={{ fontWeight: 400, fontSize: '.8rem' }}>consenso de EODHD</span></h3>
+      <table className="mc-table">
+        <thead><tr><th>Indicador</th><th>Período</th><th>Dato</th><th>Consenso</th><th>Sorpresa</th><th>Últimas 6 con consenso: sobre / bajo / igual</th></tr></thead>
+        <tbody>{shown.map((r) => (
+          <tr key={r.type}>
+            <td>{r.name}</td><td>{r.latest!.period}</td><td>{fmt(r.latest!.actual)}</td><td>{r.latest!.estimate === null ? 'sin consenso' : fmt(r.latest!.estimate)}</td>
+            <td>{r.latest!.surprise === null ? '—' : `${r.latest!.surprise > 0 ? '▲ +' : r.latest!.surprise < 0 ? '▼ ' : '■ '}${fmt(r.latest!.surprise)}`}</td>
+            <td>{r.n_with_consensus ? `${r.beat} / ${r.miss} / ${r.in_line}` : '—'}</td>
+          </tr>))}</tbody>
+      </table>
+      <p className="mc-note">Sorpresa positiva = el dato superó al consenso (no dice si es bueno o malo para el mercado). Donde EODHD no entrega consenso queda «sin consenso»; nunca se estima.</p>
+    </div>
+  )
+}
+
 export default function MacroDashboard({ onOpen }: { onOpen: (code: string) => void }) {
   const [d, setD] = useState<Dashboard | null>(null)
   const [trail, setTrail] = useState<RegimeRow[]>([])
   const [rr, setRr] = useState<RecessionRisk | null>(null)
   const [liq, setLiq] = useState<Liquidity | null>(null)
+  const [sur, setSur] = useState<SurpriseRow[]>([])
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     macroApi.dashboard().then(setD).catch((e) => setErr(String(e)))
     macroApi.regimes(14).then((x) => setTrail(x.history)).catch(() => undefined)
     macroApi.recessionRisk().then(setRr).catch(() => undefined)
     macroApi.liquidity().then(setLiq).catch(() => undefined)
+    macroApi.surprises(6).then((r) => setSur(r.surprises)).catch(() => undefined)
   }, [])
   if (err) return <p className="error">No se pudo cargar el tablero: {err}</p>
   if (!d) return <p className="muted">Cargando…</p>
@@ -150,6 +172,7 @@ export default function MacroDashboard({ onOpen }: { onOpen: (code: string) => v
         <RecessionPanel d={d} rr={rr} />
       </div>
       {liq?.reading && <div className="mc-panel" style={{ marginBottom: '.8rem' }}><h3>Liquidez</h3><div>{liq.reading}</div><div className="mc-note">{liq.method}</div></div>}
+      <SurprisePanel rows={sur} />
       {d.sections.map((s) => (
         <section key={s.key} style={{ marginBottom: '1rem' }}>
           <h3 style={{ margin: '.6rem 0 .4rem' }}>{s.name}</h3>
@@ -157,7 +180,7 @@ export default function MacroDashboard({ onOpen }: { onOpen: (code: string) => v
         </section>
       ))}
       <p className="mc-note">▲▼ compara el último dato con el de 3 observaciones atrás; no indica si es bueno o malo. «Publ.» es la primera publicación de ese dato (series de mercado: día hábil siguiente).
-        FRED no entrega ISM ni consenso de analistas; no se muestran ni se estiman.</p>
+        El ISM y el consenso vienen del calendario de EODHD (desde 2019); antes de esa fecha no hay y no se estima. El índice regional compuesto es un sustituto, no el ISM.</p>
     </div>
   )
 }

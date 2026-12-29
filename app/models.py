@@ -968,6 +968,47 @@ class MacroCalendarEvent(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class MacroEconomicEvent(Base):
+    """Evento del calendario económico de EODHD (EE. UU.), tal como llegó: dato, consenso (estimate) y anterior. Lo que desaparece se marca con removed_at."""
+
+    __tablename__ = "economic_event"
+    __table_args__ = {"schema": "macro"}
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # id de EODHD
+    type: Mapped[str] = mapped_column(String(160))
+    comparison: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    period: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    country: Mapped[str] = mapped_column(String(8))
+    event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # UTC
+    actual: Mapped[float | None] = mapped_column(Float, nullable=True)
+    previous: Mapped[float | None] = mapped_column(Float, nullable=True)
+    estimate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    previous_revised_from: Mapped[float | None] = mapped_column(Float, nullable=True)
+    importance: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    unit: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    scale: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    source_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MacroEconomicEventVersion(Base):
+    """Cada vez que cambia el dato, el consenso, el anterior o la fecha de un evento se agrega una fila (nada se pisa)."""
+
+    __tablename__ = "economic_event_version"
+    __table_args__ = {"schema": "macro"}
+
+    event_id: Mapped[str] = mapped_column(ForeignKey("macro.economic_event.id"), primary_key=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    actual: Mapped[float | None] = mapped_column(Float, nullable=True)
+    previous: Mapped[float | None] = mapped_column(Float, nullable=True)
+    estimate: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
 class MacroAnalysisResult(Base):
     """Resultados del análisis que no son series (p. ej. validación del puntaje de recesión contra NBER)."""
 

@@ -661,7 +661,7 @@ _macro_lock = threading.Lock()
 
 @register(JobType.macro_update)
 def macro_update(ctx: JobContext, codes: list[str] | None = None, category: str | None = None, force: bool = False,
-                 calculate: bool = True, only_calc: bool = False) -> None:
+                 calculate: bool = True, only_calc: bool = False, events: str | None = None) -> None:
     """Módulo Macro: actualiza el catálogo y baja de FRED lo nuevo o revisado (todo, una categoría o códigos) y recalcula
     los indicadores derivados, el régimen y el riesgo de recesión (solo cuando la actualización es completa)."""
     from app.analysis import macro_analysis as A
@@ -674,14 +674,34 @@ def macro_update(ctx: JobContext, codes: list[str] | None = None, category: str 
     db = SessionLocal()
     try:
         tot = {"error": 0}
+        ev_err = None
+        if events == "history":  # carga completa del calendario de EODHD (una llamada por mes desde 2019)
+            from datetime import date, timedelta
+
+            from app.ingest import macro_events as EV
+            r = EV.run(db, EV.HISTORY_START, date.today() + timedelta(days=60), log=ctx.log, cancelled=ctx.is_cancelled,
+                       skip_loaded_before=date.today() - timedelta(days=40))
+            EV.derive_series(db, ctx.log)
+            if r["errors"]:
+                raise RuntimeError(f"calendario EODHD: {r['errors']} meses con error (ver el log); el resto quedó guardado")
+            return
         if not only_calc:
             tot = M.run(db, codes=codes, category=category, force=force, job_id=ctx.job_id, log=ctx.log,
                         progress=ctx.set_progress, cancelled=ctx.is_cancelled)
+        if not codes and not category and not only_calc:  # actualización completa: calendario de EODHD (±35/+60 días)
+            try:
+                from app.ingest import macro_events as EV
+                EV.refresh(db, ctx.log)
+            except Exception as e:  # noqa: BLE001 -- EODHD caído no debe impedir los cálculos de FRED
+                ev_err = [str(e)[:200]]
+                ctx.log(f"calendario EODHD: error {str(e)[:200]}")
         if (calculate and not codes and not category) or only_calc:
             c = C.compute_all(db, log=ctx.log)
             a = A.compute_analysis(db, log=ctx.log)
             if c["errors"] or a.get("error"):
                 raise RuntimeError(f"cálculos con error: {len(c['errors'])} (ver el log)")
+        if ev_err:
+            raise RuntimeError(f"calendario EODHD con error: {ev_err}")
         if tot["error"]:
             raise RuntimeError(f"{tot['error']} series con error (ver macro.update_log); el resto quedó guardado")
     finally:

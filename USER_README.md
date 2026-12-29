@@ -1153,6 +1153,24 @@ próxima publicación, revisiones primera publicación → vigente, cálculos qu
 **API** (`/api/macro/…`): `dashboard`; `indicators` y `indicators/{code}`; `observations?codes=CPI,M2.YOY&start=&end=&transform=level|yoy|pct|diff&asof=&limit=&offset=&max_points=&format=csv`
 (`CODIGO.CALCULO` pide un cálculo; `asof` entrega lo que se sabía ese día).
 
+### Calendario económico, consenso e ISM (fase 5, EODHD)
+
+Tabla `macro.economic_event` (+ `economic_event_version`, una fila cada vez que cambian el dato, el consenso, el anterior o la
+fecha de un evento): calendario de EE. UU. de EODHD **desde enero de 2019** (antes no hay nada; se probó 2000–2018) hasta
+~60 días adelante, con dato publicado, consenso de analistas (`estimate`), anterior e importancia. El consenso viene solo en
+una parte de los eventos (en los principales —ISM, empleo, IPC, PIB— casi siempre): donde falta se deja vacío, nunca se
+completa. Los eventos anteriores a oct-2025 no traen `id`; se les arma una clave propia.
+
+- **Actualización.** Cada corrida completa de la tarea macro (diaria, 06:30 Chile) pide de 35 días atrás a 60 adelante (≈ 4 llamadas
+  a EODHD) y recalcula las series ISM. `POST /api/macro/events/load` completa el historial: una llamada por mes no cargado.
+- **Series ISM.** `ISM_MFG_PMI` e `ISM_SERVICES_PMI` (valores publicados, 50 = sin cambio, desde 2019; ISM renombró la de servicios
+  en 2023: se unen). Comparados con el ISM publicado coinciden (p. ej. abr-2020 41,5; mar-2020 49,1; mar-2019 55,3).
+- **Índice regional compuesto vs ISM.** Sobre 96 meses (2019–2026) la correlación de niveles con el ISM manufacturero es 0,80
+  (0,50 en cambios mensuales; R² 0,64 en una regresión simple): sigue la dirección pero no es el ISM ni está calibrado a él.
+- **API.** `GET /api/macro/events?start=&end=&importance=high,medium|all&type=` y `GET /api/macro/surprises?n=` (dato − consenso de
+  las publicaciones clave y cuántas veces superó / quedó bajo el consenso). En la página: panel «Sorpresas» en el tablero y los
+  próximos eventos de alta importancia con su consenso en el calendario del Research dashboard.
+
 **Punto en el tiempo.** Para una fecha solo entra lo publicado hasta ese día (con las revisiones conocidas entonces); las
 series de mercado se consideran publicadas el día hábil siguiente. Hay dos variantes: `strict` (solo vintages de ALFRED;
 solicitudes desde 2009, Filadelfia desde 2015) y `approx` (donde ALFRED no llega, usa el rezago típico de publicación con

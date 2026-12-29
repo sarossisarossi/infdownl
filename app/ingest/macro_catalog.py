@@ -159,6 +159,10 @@ CATALOG: list[Entry] = [
 CATALOG += [
     E("NET_LIQUIDITY", "analysis", "calc", "NET_LIQUIDITY", "none", "Liquidez neta (proxy)",
       "Activos de la Fed − TGA − ON RRP, en miles de millones de USD. Es una aproximación analítica, NO una medida oficial de dinero."),
+    E("ISM_MFG_PMI", "growth", "calc", "ISM_MFG_PMI", "none", "ISM manufacturero (PMI)",
+      "Valor publicado cada mes, del calendario económico de EODHD (desde 2019). 50 = sin cambio. Sin vintages."),
+    E("ISM_SERVICES_PMI", "growth", "calc", "ISM_SERVICES_PMI", "none", "ISM de servicios (PMI)",
+      "Valor publicado cada mes, del calendario económico de EODHD (desde 2019). 50 = sin cambio. Sin vintages."),
     E("REGIONAL_PMI", "analysis", "calc", "REGIONAL_PMI", "none", "Índice manufacturero regional compuesto (sustituto del ISM)",
       "Promedio simple de las encuestas manufactureras de los Fed de Nueva York, Filadelfia y Dallas (índices de difusión, 0 = sin cambio), "
       "exigiendo al menos 2. NO es el ISM (50 = sin cambio) ni está calibrado a él; Richmond y Kansas City no están en FRED."),
@@ -173,7 +177,7 @@ CATALOG += [
 ]
 
 UNAVAILABLE = [
-    ("ISM manufacturero y de servicios", "Licencia de ISM; no está en FRED desde 2016", "REGIONAL_PMI (NY, Filadelfia, Dallas), PHILLY_FED, EMPIRE_STATE"),
+    ("ISM manufacturero y de servicios (antes de 2019)", "Licencia de ISM; no está en FRED desde 2016 y EODHD parte en 2019", "REGIONAL_PMI (NY, Filadelfia, Dallas), PHILLY_FED, EMPIRE_STATE"),
     ("Consumer Confidence (Conference Board)", "Licencia de Conference Board", "CONSUMER_CONF_OECD"),
     ("Leading Economic Index (Conference Board)", "Licencia de Conference Board", "LEADING_OECD"),
     ("Ventas de casas usadas completas (NAR)", "FRED muestra solo 12 meses", "EXISTING_HOME_SALES (12 meses)"),

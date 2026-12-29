@@ -1,5 +1,5 @@
 """Módulo Macro: catálogo, actualización (job macro_update) e historial. El resto de la API llega en la fase 4."""
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
@@ -19,8 +19,14 @@ class UpdateBody(BaseModel):
     force: bool = False
 
 
+# Los jobs corren como hilos dentro de este proceso: si uvicorn se reinicia (p. ej. --reload), los que estaban en curso mueren
+# y su fila queda «running» para siempre. Solo cuentan como «en curso» los creados desde que arrancó este proceso.
+PROCESS_START = datetime.now(timezone.utc)
+
+
 def _running(db: Session):
-    return db.query(Job).filter(Job.type == JobType.macro_update, Job.status.in_([JobStatus.pending, JobStatus.running])).first()
+    return (db.query(Job).filter(Job.type == JobType.macro_update, Job.status.in_([JobStatus.pending, JobStatus.running]),
+                                 Job.created_at >= PROCESS_START).first())
 
 
 def _submit(db: Session, params: dict) -> dict:
@@ -57,6 +63,63 @@ def update_all(body: UpdateBody | None = None, db: Session = Depends(get_db)) ->
 def calculate(db: Session = Depends(get_db)) -> dict:
     """Recalcula los indicadores derivados, el régimen y el riesgo de recesión con lo que ya hay (no llama a FRED)."""
     return _submit(db, {"only_calc": True})
+
+
+@router.post("/events/load")
+def events_load(db: Session = Depends(get_db)) -> dict:
+    """Carga (o completa) el historial del calendario económico de EODHD desde 2019: una llamada por mes aún no cargado."""
+    return _submit(db, {"events": "history"})
+
+
+KEY_EVENTS = [  # (tipo EODHD, comparación o None, nombre)
+    ("ISM Manufacturing PMI", None, "ISM manufacturero"), ("ISM Services PMI", None, "ISM de servicios"), ("Non Farm Payrolls", None, "Empleo no agrícola (miles)"),
+    ("Unemployment Rate", None, "Tasa de desempleo"), ("Inflation Rate", "mom", "IPC mensual"), ("Core Inflation Rate", "mom", "IPC subyacente mensual"),
+    ("Retail Sales", "mom", "Ventas minoristas mensual"), ("GDP Growth Rate", "qoq", "PIB trimestral anualizado"), ("Core PCE Price Index", "mom", "PCE subyacente mensual"),
+    ("Michigan Consumer Sentiment", None, "Sentimiento U. de Michigan"), ("Housing Starts", None, "Inicio de viviendas (millones)"),
+    ("JOLTs Job Openings", None, "JOLTS vacantes (millones)"),
+]
+
+
+def _event_json(r) -> dict:
+    d = dict(r)
+    d["surprise"] = None if d["actual"] is None or d["estimate"] is None else round(d["actual"] - d["estimate"], 6)
+    return d
+
+
+@router.get("/events")
+def events(start: date | None = None, end: date | None = None, importance: str = "high,medium", type: str | None = None,
+           limit: int = 500, db: Session = Depends(get_db)) -> dict:
+    """Calendario económico de EE. UU. (EODHD): dato, consenso, anterior y sorpresa. Consenso vacío = EODHD no lo entrega (no se completa)."""
+    from datetime import timedelta
+    start = start or date.today() - timedelta(days=3)
+    end = end or date.today() + timedelta(days=30)
+    imps = [x for x in importance.split(",") if x]
+    rows = db.execute(text(
+        "SELECT id, type, comparison, period, event_at, actual, estimate, previous, previous_revised_from, importance, unit, scale, status, category "
+        "FROM macro.economic_event WHERE event_at >= :a AND event_at < :b AND removed_at IS NULL AND (:all OR importance = ANY(:imps)) "
+        "AND (CAST(:t AS text) IS NULL OR type ILIKE '%' || :t || '%') AND (category = 'indicator' OR category IS NULL) ORDER BY event_at, type LIMIT :n"),
+        {"a": start, "b": end + timedelta(days=1), "all": "all" in imps, "imps": imps, "t": type, "n": max(1, min(limit, 5000))}).mappings().all()
+    return {"events": [_event_json(r) for r in rows],
+            "note": "Fuente: calendario económico de EODHD. El consenso (estimate) viene solo en parte de los eventos y nunca se completa."}
+
+
+@router.get("/surprises")
+def surprises(n: int = 12, db: Session = Depends(get_db)) -> dict:
+    """Últimas publicaciones clave: dato, consenso y sorpresa; y la proporción en que el dato superó al consenso."""
+    out = []
+    for typ, comp, name in KEY_EVENTS:
+        alt = ("ISM Non-Manufacturing PMI",) if typ == "ISM Services PMI" else ()
+        rows = db.execute(text(
+            "SELECT period, event_at, actual, estimate, previous, unit FROM macro.economic_event WHERE type = ANY(:t) AND actual IS NOT NULL AND removed_at IS NULL "
+            "AND (CAST(:c AS text) IS NULL OR comparison = :c) ORDER BY event_at DESC LIMIT :n"), {"t": [typ, *alt], "c": comp, "n": max(1, min(n, 60))}).mappings().all()
+        rows = [dict(r) for r in rows]
+        with_est = [r for r in rows if r["estimate"] is not None]
+        for r in rows:
+            r["surprise"] = None if r["estimate"] is None else round(r["actual"] - r["estimate"], 6)
+        out.append({"type": typ, "name": name, "latest": rows[0] if rows else None, "history": rows,
+                    "n_with_consensus": len(with_est), "beat": sum(1 for r in with_est if r["surprise"] > 0), "miss": sum(1 for r in with_est if r["surprise"] < 0),
+                    "in_line": sum(1 for r in with_est if r["surprise"] == 0)})
+    return {"surprises": out, "note": "Sorpresa = dato − consenso (en la unidad del indicador). Solo donde EODHD entrega consenso. No es una señal de inversión."}
 
 
 @router.post("/update/{code}")
@@ -230,7 +293,7 @@ DASH = [
     ("liquidity", [("NET_LIQUIDITY", "level"), ("M2", "yoy"), ("FED_ASSETS", "yoy"), ("RESERVES", "level"), ("ON_RRP", "level"), ("TGA", "level"), ("FED_FUNDS", "level")]),
     ("inflation", [("CPI", "yoy"), ("CORE_CPI", "yoy"), ("PCE", "yoy"), ("CORE_PCE", "yoy"), ("PPI", "yoy"), ("BREAKEVEN_10Y", "level"), ("WTI", "level")]),
     ("labor", [("UNEMPLOYMENT", "level"), ("PAYROLLS", "chg"), ("INITIAL_CLAIMS", "level"), ("CONT_CLAIMS", "level"), ("JOLTS_OPENINGS", "level"), ("HOURLY_EARNINGS", "yoy"), ("PARTICIPATION", "level")]),
-    ("growth", [("REAL_GDP", "yoy"), ("INDUSTRIAL_PROD", "yoy"), ("RETAIL_SALES", "yoy"), ("REGIONAL_PMI", "level"), ("PHILLY_FED", "level"), ("UMICH_SENTIMENT", "level"), ("HOUSING_STARTS", "level"), ("GDPNOW", "level")]),
+    ("growth", [("REAL_GDP", "yoy"), ("INDUSTRIAL_PROD", "yoy"), ("RETAIL_SALES", "yoy"), ("ISM_MFG_PMI", "level"), ("ISM_SERVICES_PMI", "level"), ("REGIONAL_PMI", "level"), ("PHILLY_FED", "level"), ("UMICH_SENTIMENT", "level"), ("HOUSING_STARTS", "level"), ("GDPNOW", "level")]),
     ("rates", [("UST_2Y", "level"), ("UST_10Y", "level"), ("SPREAD_10Y2Y", "level"), ("SPREAD_10Y3M", "level"), ("HY_SPREAD", "level"), ("NFCI", "level"), ("VIX", "level")]),
     ("market", [("SP500", "level"), ("NASDAQ100", "level"), ("RUSSELL2000", "level"), ("DXY", "level"), ("GOLD", "level"), ("USDCLP", "level")]),
 ]
