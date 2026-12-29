@@ -111,6 +111,14 @@ def regional_pmi(*series: pd.Series, min_n: int = 2) -> pd.Series:
     return df.mean(axis=1)[df.count(axis=1) >= min_n].dropna()
 
 
+def tga_level(daily: pd.Series, weekly_avg: pd.Series) -> pd.Series:
+    """TGA para restar a los activos de la Fed (saldo del miércoles): saldo diario del Tesoro desde oct-2005; antes, el
+    promedio semanal de FRED (WTREGEN), que es lo único disponible."""
+    if daily.empty:
+        return weekly_avg
+    return pd.concat([weekly_avg[weekly_avg.index < daily.index.min()], daily]).sort_index()
+
+
 def specs() -> list[Spec]:
     L: list[Spec] = []
 
@@ -124,12 +132,12 @@ def specs() -> list[Spec]:
     add("RESERVES", "CHG_4W", "Cambio de las reservas bancarias en 4 semanas", "millones USD", lambda S: S("RESERVES").diff(4).dropna())
     add("ON_RRP", "CHG_4W", "Cambio del ON RRP en 28 días", "miles de millones USD", lambda S: chg_days(S("ON_RRP"), 28))
     add("TGA", "CHG_4W", "Cambio de la TGA en 4 semanas", "millones USD", lambda S: S("TGA").diff(4).dropna())
-    add("NET_LIQUIDITY", "LEVEL", "Liquidez neta = activos Fed − TGA − ON RRP (proxy)", "miles de millones USD",
-        lambda S: net_liquidity(S("FED_ASSETS"), S("TGA"), S("ON_RRP")))
+    add("NET_LIQUIDITY", "LEVEL", "Liquidez neta = activos Fed (miércoles) − TGA del mismo día − ON RRP (proxy)", "miles de millones USD",
+        lambda S: net_liquidity(S("FED_ASSETS"), tga_level(S("TGA_DAILY"), S("TGA")), S("ON_RRP")))
     add("NET_LIQUIDITY", "CHG_4W", "Cambio de la liquidez neta en 4 semanas", "miles de millones USD",
-        lambda S: net_liquidity(S("FED_ASSETS"), S("TGA"), S("ON_RRP")).diff(4).dropna())
+        lambda S: net_liquidity(S("FED_ASSETS"), tga_level(S("TGA_DAILY"), S("TGA")), S("ON_RRP")).diff(4).dropna())
     add("NET_LIQUIDITY", "YOY", "Variación anual de la liquidez neta", "%",
-        lambda S: pct_days(net_liquidity(S("FED_ASSETS"), S("TGA"), S("ON_RRP")), 364))
+        lambda S: pct_days(net_liquidity(S("FED_ASSETS"), tga_level(S("TGA_DAILY"), S("TGA")), S("ON_RRP")), 364))
     add("REGIONAL_PMI", "LEVEL", "Índice manufacturero regional compuesto (NY, Filadelfia, Dallas): sustituto del ISM, no calibrado a él", "índice de difusión",
         lambda S: regional_pmi(S("EMPIRE_STATE"), S("PHILLY_FED"), S("DALLAS_FED")))
     add("REGIONAL_PMI", "MA3", "Índice manufacturero regional compuesto, media de 3 meses", "índice de difusión",

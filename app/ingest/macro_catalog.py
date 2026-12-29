@@ -55,7 +55,9 @@ CATALOG: list[Entry] = [
     E("FED_ASSETS", "liquidity", "fred", "WALCL", "full", "Activos totales de la Fed (miércoles)"),
     E("RESERVES", "liquidity", "fred", "WRESBAL", "full", "Reservas bancarias en la Fed (semanal)"),
     E("ON_RRP", "liquidity", "fred", "RRPONTSYD", "none", "Repos reversos overnight (ON RRP)"),
-    E("TGA", "liquidity", "fred", "WTREGEN", "full", "Cuenta General del Tesoro (TGA, miércoles)"),
+    E("TGA", "liquidity", "fred", "WTREGEN", "full", "Cuenta General del Tesoro (TGA, promedio semanal)"),
+    E("TGA_DAILY", "liquidity", "treasury", "dts_tga", "none", "Cuenta General del Tesoro, saldo diario (Daily Treasury Statement)",
+      "Saldo de cierre de cada día hábil, millones de USD. La serie de FRED (TGA) es semanal; esta es diaria. Se publica al día hábil siguiente."),
     E("FED_FUNDS", "liquidity", "fred", "DFF", "none", "Tasa efectiva de fondos federales (diaria)"),
     E("IORB", "liquidity", "fred", "IORB", "none", "Interés sobre reservas (IORB)", "Existe desde 29-jul-2021; antes IOER (no incluido)."),
     E("DISCOUNT_RATE", "liquidity", "fred", "DPCREDIT", "none", "Tasa de descuento (crédito primario)"),
@@ -163,6 +165,14 @@ CATALOG += [
       "Valor publicado cada mes, del calendario económico de EODHD (desde 2019). 50 = sin cambio. Sin vintages."),
     E("ISM_SERVICES_PMI", "growth", "calc", "ISM_SERVICES_PMI", "none", "ISM de servicios (PMI)",
       "Valor publicado cada mes, del calendario económico de EODHD (desde 2019). 50 = sin cambio. Sin vintages."),
+    E("SP500_BREADTH", "equity", "calc", "SP500_BREADTH", "none", "Amplitud del S&P 500: % de miembros sobre su media de 200 días",
+      "Con los miembros de cada fecha (EODHD GSPC.INDX). Cálculos: PCT_ABOVE_50, AD_LINE, AD_NET, NEW_HIGHS, NEW_LOWS, NET_HIGHS, COVERAGE, MEMBERS. "
+      "Cobertura < 80 % antes de ~2018: faltan precios de empresas que salieron del índice."),
+    E("PUT_CALL", "equity", "calc", "PUT_CALL", "none", "Razón put/call de SPY (volumen; cadenas de Yahoo)",
+      "Cálculos: SPY_OI, SECTORS_VOL, SECTORS_OI, SPY_VOL_MA5. Captura de las 15:45 NY (volumen parcial del día). No es el put/call total de Cboe. Desde dic-2026."),
+    E("SP500_VALUATION", "equity", "calc", "SP500_VALUATION", "none", "S&P 500: P/E forward agregado (fichas de EODHD)",
+      "Foto de las fichas fundamentales de los miembros actuales; un punto por cada foto nueva. Cálculos: TRAILING_PE, EARNINGS_YIELD, ERP_NOMINAL, ERP_REAL, "
+      "REVISION_30D, REVISION_90D, REVISION_UP_SHARE, BUYBACK_YIELD, DIVIDEND_YIELD, COVERAGE. Historia desde dic-2026."),
     E("REGIONAL_PMI", "analysis", "calc", "REGIONAL_PMI", "none", "Índice manufacturero regional compuesto (sustituto del ISM)",
       "Promedio simple de las encuestas manufactureras de los Fed de Nueva York, Filadelfia y Dallas (índices de difusión, 0 = sin cambio), "
       "exigiendo al menos 2. NO es el ISM (50 = sin cambio) ni está calibrado a él; Richmond y Kansas City no están en FRED."),

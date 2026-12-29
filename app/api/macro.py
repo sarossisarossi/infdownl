@@ -295,7 +295,7 @@ DASH = [
     ("labor", [("UNEMPLOYMENT", "level"), ("PAYROLLS", "chg"), ("INITIAL_CLAIMS", "level"), ("CONT_CLAIMS", "level"), ("JOLTS_OPENINGS", "level"), ("HOURLY_EARNINGS", "yoy"), ("PARTICIPATION", "level")]),
     ("growth", [("REAL_GDP", "yoy"), ("INDUSTRIAL_PROD", "yoy"), ("RETAIL_SALES", "yoy"), ("ISM_MFG_PMI", "level"), ("ISM_SERVICES_PMI", "level"), ("REGIONAL_PMI", "level"), ("PHILLY_FED", "level"), ("UMICH_SENTIMENT", "level"), ("HOUSING_STARTS", "level"), ("GDPNOW", "level")]),
     ("rates", [("UST_2Y", "level"), ("UST_10Y", "level"), ("SPREAD_10Y2Y", "level"), ("SPREAD_10Y3M", "level"), ("HY_SPREAD", "level"), ("NFCI", "level"), ("VIX", "level")]),
-    ("market", [("SP500", "level"), ("NASDAQ100", "level"), ("RUSSELL2000", "level"), ("DXY", "level"), ("GOLD", "level"), ("USDCLP", "level")]),
+    ("market", [("SP500", "level"), ("SP500_BREADTH", "level"), ("SP500_VALUATION", "level"), ("PUT_CALL", "level"), ("NASDAQ100", "level"), ("RUSSELL2000", "level"), ("DXY", "level"), ("GOLD", "level"), ("USDCLP", "level")]),
 ]
 SECTION_NAMES = {"liquidity": "Liquidez y política monetaria", "inflation": "Inflación", "labor": "Mercado laboral", "growth": "Crecimiento y actividad",
                  "rates": "Tasas y condiciones financieras", "market": "Mercado, dólar y oro"}
@@ -467,6 +467,35 @@ def observations(codes: str, start: date | None = None, end: date | None = None,
             w.writerow([d.isoformat(), *[rows[d].get(c, "") for c in out]])
         return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="macro.csv"'})
     return {"transform": transform_, "asof": asof, "series": out}
+
+
+@router.get("/valuation")
+def valuation(db: Session = Depends(get_db)) -> dict:
+    """Valoración agregada del S&P 500 (última foto de las fichas de EODHD), amplitud y put/call, con su metodología."""
+    row = db.execute(text("SELECT payload, computed_at FROM macro.analysis_result WHERE code = 'sp500_valuation'")).first()
+    def last(ind, calc):
+        r = _last2(db, ind, calc)
+        return {"date": r["date"], "value": r["value"], "previous": r["prev"]}
+    breadth = {c: last("SP500_BREADTH", c) for c in ("LEVEL", "PCT_ABOVE_50", "AD_NET", "NET_HIGHS", "COVERAGE")}
+    pc = {c: last("PUT_CALL", c) for c in ("LEVEL", "SPY_OI", "SECTORS_VOL", "SECTORS_OI", "SPY_VOL_MA5")}
+    from app.analysis.macro_valuation import CALCS
+    return {"valuation": row[0] if row else None, "computed_at": row[1] if row else None, "labels": {k: v[0] for k, v in CALCS.items()},
+            "breadth": breadth, "put_call": pc,
+            "method": "P/E agregados ponderados por capitalización con las fichas de EODHD de los miembros actuales (una por empresa), bajadas en fechas "
+                      "distintas: es una foto, no un dato diario. ERP = rendimiento de utilidades forward − tasa a 10 años (aproximación simple). "
+                      "Amplitud con los miembros de cada fecha; antes de 2018 la cobertura de precios es < 80 %. Put/call de las cadenas de Yahoo "
+                      "de SPY y los 11 sectores (no es el total de Cboe)."}
+
+
+@router.get("/environments")
+def environments(db: Session = Depends(get_db)) -> dict:
+    """Retorno en exceso sobre SPY de sectores y estilos el mes siguiente a cada régimen y nivel de riesgo de recesión."""
+    row = db.execute(text("SELECT payload FROM macro.analysis_result WHERE code = 'environments'")).scalar()
+    if row is None:
+        raise HTTPException(404, "entornos aún no calculados (corra la actualización macro o POST /api/macro/calculate)")
+    from app.analysis import macro_regime as R
+    cur = R.regime_at(_vints(False), None)
+    return {**row, "current_regime": cur.get("name"), "current_ambiguous": cur.get("ambiguous")}
 
 
 @router.get("/update-history")

@@ -16,6 +16,7 @@ const PRESETS: { label: string; codes: string[]; transform: string; rebase?: boo
   { label: 'Tasa 10a vs inflación implícita 10a', codes: ['UST_10Y', 'BREAKEVEN_10Y'], transform: 'level', period: '20y' },
   { label: 'Spread de crédito HY vs VIX', codes: ['HY_SPREAD', 'VIX'], transform: 'level', period: '10y' },
   { label: 'Índice manufacturero regional vs producción industrial (var. anual)', codes: ['REGIONAL_PMI', 'INDUSTRIAL_PROD.YOY'], transform: 'level', period: '20y' },
+  { label: 'Amplitud: % del S&P 500 sobre su media de 200 días vs S&P 500 (var. anual)', codes: ['SP500_BREADTH', 'SP500.YOY'], transform: 'level', period: '10y' },
   { label: 'Puntaje de recesión vs desempleo', codes: ['RECESSION_SCORE', 'UNEMPLOYMENT'], transform: 'level', period: 'all' },
 ]
 

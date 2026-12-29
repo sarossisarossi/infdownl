@@ -39,7 +39,7 @@ TASKS = {
               "help": "Actualiza los indicadores del módulo Macro: baja de FRED solo lo que cambió desde la última descarga buena "
                       "(valores nuevos y revisiones). No gasta cuota de EODHD."},
     "macro_calendar": {"name": "Macro: calendario de publicaciones", "days": "mon", "hour": 6, "minute": 50, "params": {},
-                       "help": "Trae las fechas de publicación (FRED) y las reuniones del FOMC (Fed) para el calendario de Macro."},
+                       "help": "Trae las fechas de publicación (FRED), las reuniones del FOMC (Fed) y los miembros del S&P 500 (EODHD, para la amplitud)."},
     "fund_updates": {"name": "Estados nuevos (fundamentales)", "days": "thu", "hour": 5, "minute": 45,
                      "params": {"days": 7, "situations": ["por_bajar", "falta"]},
                      "help": "Busca las empresas de US y SN que reportaron en los últimos días y actualiza las fichas "
@@ -136,6 +136,12 @@ def run_task(ctx, task: str) -> None:
             r = C.refresh(db, log=ctx.log)
             if r.get("fomc_error"):
                 failed.append("FOMC")
+            try:  # miembros del S&P 500 (1 consulta de fundamentales a EODHD por semana)
+                from app.ingest import macro_index as MI
+                MI.refresh(db, log=ctx.log)
+            except Exception as e:  # noqa: BLE001
+                ctx.log(f"miembros del S&P 500: error {str(e)[:200]}")
+                failed.append("miembros S&P 500")
         elif task == "fund_updates":
             from app.ingest import eodhd_fund as F
             from app.store import fund_updates as U

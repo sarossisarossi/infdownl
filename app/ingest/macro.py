@@ -62,6 +62,8 @@ SOURCES = {
              "Fuente central. 120 llamadas por minuto por clave. Vintages en ALFRED."),
     "eodhd": ("EODHD (precios de mercado ya descargados)", "https://eodhd.com", "No se copia: los valores se leen de eodhd.eod_price."),
     "calc": ("Calculado (módulo Macro)", None, "Series derivadas de otras: sus valores viven en macro.calculation."),
+    "treasury": ("U.S. Treasury Fiscal Data", "https://fiscaldata.treasury.gov/api-documentation/",
+                 "API pública sin clave. Daily Treasury Statement: saldo diario de la cuenta del Tesoro en la Fed (TGA)."),
     "yahoo": ("Yahoo Finance (yfinance)", "https://finance.yahoo.com", "Solo lo que no está en FRED ni EODHD (índice Russell 2000). Cierre diario."),
 }
 
@@ -82,6 +84,50 @@ def fetch_yahoo(symbol: str) -> list[dict]:
     today = date.today().isoformat()
     return [{"date": ix.date().isoformat(), "realtime_start": today, "realtime_end": today, "value": str(float(c))}
             for ix, c in h["Close"].items() if c == c]
+
+
+DTS_URL = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/dts/operating_cash_balance"
+
+
+def tga_close(row: dict) -> float | None:
+    """Saldo de cierre de la TGA en una fila del Daily Treasury Statement (millones de USD). El formato cambió:
+    hasta sep-2021 «Federal Reserve Account» (close_today_bal); oct-2021 a 2022 «Treasury General Account (TGA)»
+    (close_today_bal); después «Treasury General Account (TGA) Closing Balance» con el valor en open_today_bal."""
+    t = (row.get("account_type") or "").strip()
+    col = "open_today_bal" if t == "Treasury General Account (TGA) Closing Balance" else \
+        "close_today_bal" if t in ("Federal Reserve Account", "Treasury General Account (TGA)") else None
+    if col is None:
+        return None
+    try:
+        v = float(row.get(col))
+    except (TypeError, ValueError):
+        return None
+    return v if v == v else None
+
+
+def fetch_treasury(series: str, since: date | None = None) -> list[dict]:
+    """Serie del Tesoro como filas al estilo FRED. series: dts_tga."""
+    import requests
+    if series != "dts_tga":
+        raise ValueError(f"serie del Tesoro desconocida: {series}")
+    flt = f"record_date:gte:{since.isoformat()}" if since else None
+    out, page, today = {}, 1, date.today().isoformat()
+    while True:
+        params = {"sort": "record_date", "page[size]": 10000, "page[number]": page,
+                  "fields": "record_date,account_type,open_today_bal,close_today_bal"}
+        if flt:
+            params["filter"] = flt
+        r = requests.get(DTS_URL, params=params, timeout=60)
+        r.raise_for_status()
+        d = r.json()
+        for row in d.get("data", []):
+            v = tga_close(row)
+            if v is not None:
+                out[row["record_date"]] = v
+        if page >= int(d.get("meta", {}).get("total-pages", 1)):
+            break
+        page += 1
+    return [{"date": k, "realtime_start": today, "realtime_end": today, "value": str(v)} for k, v in sorted(out.items())]
 
 
 # ---- catálogo --------------------------------------------------------------------------------------------------------
@@ -206,20 +252,27 @@ def update_indicator(db: Session, client: F.FredClient, ind: MacroIndicator, *, 
             lg.mode, lg.status = "metadata", "skipped"
             lg.message = "fuente eodhd: se lee de eodhd.eod_price (no se copia)" if ind.source == "eodhd" else "calculada: sus valores viven en macro.calculation"
             return lg
-        if ind.source == "yahoo":
+        if ind.source in ("yahoo", "treasury"):
             has = db.scalar(select(func.count()).select_from(MacroObservation).where(MacroObservation.indicator_id == ind.id)) > 0
             lg.mode = "incremental" if has else "initial"
-            raw = fetch_yahoo(ind.source_series_id)
+            if ind.source == "yahoo":
+                raw = fetch_yahoo(ind.source_series_id)
+            else:
+                last0 = db.scalar(select(func.max(MacroObservation.observation_date)).where(MacroObservation.indicator_id == ind.id)) if has else None
+                raw = fetch_treasury(ind.source_series_id, (last0 - NONE_LOOKBACK) if last0 else date.fromisoformat(get_settings().macro_history_start))
             rows, bad = F.parse_obs(raw)
             for r in rows:
                 r["realtime_end"] = OPEN
             ny = datetime.now(NY)
-            if ny.time() < time(16, 30):  # sesión de hoy sin cerrar: el valor sería provisorio
+            if ind.source == "yahoo" and ny.time() < time(16, 30):  # sesión de hoy sin cerrar: el valor sería provisorio
                 rows = [r for r in rows if r["observation_date"] < ny.date()]
             if has:  # solo las últimas semanas: el cierre de mercado no se revisa
                 last = db.scalar(select(func.max(MacroObservation.observation_date)).where(MacroObservation.indicator_id == ind.id))
                 rows = [r for r in rows if r["observation_date"] >= last - NONE_LOOKBACK]
-            ind.frequency, ind.frequency_short, ind.unit, ind.unit_short = "Daily", "D", "Index", "Index"
+            if ind.source == "yahoo":
+                ind.frequency, ind.frequency_short, ind.unit, ind.unit_short = "Daily", "D", "Index", "Index"
+            else:
+                ind.frequency, ind.frequency_short, ind.unit, ind.unit_short = "Daily", "D", "Millions of U.S. Dollars", "Mil. of U.S. $"
             lg.rows_received, lg.rows_failed = len(raw), len(bad)
             plan = merge(_existing(db, ind.id) if has else {}, rows, initial=not has)
             _write(db, ind.id, plan, now)
@@ -344,7 +397,7 @@ def health(db: Session, today: date | None = None) -> list[dict]:
         else:
             last = db.scalar(select(func.max(MacroObservation.observation_date)).where(
                 MacroObservation.indicator_id == ind.id, MacroObservation.value.is_not(None)))
-            freq = ind.frequency_short or ("D" if ind.source == "yahoo" else None)
+            freq = ind.frequency_short or ("D" if ind.source in ("yahoo", "treasury") else None)
         limit = STALE_OVERRIDE.get(ind.code) or STALE_DAYS.get(freq or "", 100)
         age = (today - last).days if last else None
         problems = []

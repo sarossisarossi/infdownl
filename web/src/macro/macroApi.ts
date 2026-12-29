@@ -54,6 +54,17 @@ export interface EcoEvent {
 }
 export interface SurpriseRow { type: string; name: string; latest: { period: string | null; event_at: string; actual: number; estimate: number | null; previous: number | null; surprise: number | null } | null
   n_with_consensus: number; beat: number; miss: number; in_line: number }
+export interface LastVal { date: string | null; value: number | null; previous: number | null }
+export interface Valuation {
+  valuation: Record<string, number | string | null> | null; computed_at: string | null; labels: Record<string, string>
+  breadth: Record<string, LastVal>; put_call: Record<string, LastVal>; method: string
+}
+export interface EnvStat { n: number; mean?: number; hit?: number; t?: number | null }
+export interface EnvRow { code: string; name: string; kind: string; by: Record<string, EnvStat>; all: EnvStat }
+export interface Environments {
+  first_month: string; last_month: string; regime_months: Record<string, number>; spy_by_regime: Record<string, EnvStat>
+  by_regime: EnvRow[]; by_recession: EnvRow[]; method: string; current_regime: string | null; current_ambiguous: boolean | null
+}
 export interface Liquidity { reading: string | null; method: string; net_liquidity: { date: string | null; latest: number | null; change_4w: number | null; yoy: number | null } }
 
 async function get<T>(path: string): Promise<T> {
@@ -72,6 +83,8 @@ export const macroApi = {
   indicator: (code: string) => get<IndicatorDetail>(`/indicators/${encodeURIComponent(code)}`),
   events: (start: string, end: string, importance = 'high,medium') => get<{ events: EcoEvent[]; note: string }>(`/events?start=${start}&end=${end}&importance=${importance}`),
   surprises: (n = 6) => get<{ surprises: SurpriseRow[]; note: string }>(`/surprises?n=${n}`),
+  valuation: () => get<Valuation>('/valuation'),
+  environments: () => get<Environments>('/environments'),
   calendar: () => get<Calendar>('/calendar?days=45&back=7'),
   observations: (codes: string[], o: { start?: string; transform?: string; maxPoints?: number } = {}) => {
     const q = new URLSearchParams({ codes: codes.join(','), transform: o.transform ?? 'level', max_points: String(o.maxPoints ?? 1200) })

@@ -1009,6 +1009,28 @@ class MacroEconomicEventVersion(Base):
     estimate: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
+class MacroIndexMember(Base):
+    """Miembros históricos de un índice (EODHD: HistoricalTickerComponents de GSPC.INDX), tal como llegan. Sin fecha de entrada = antes del registro."""
+
+    __tablename__ = "index_member"
+    __table_args__ = {"schema": "macro"}
+
+    index_code: Mapped[str] = mapped_column(String(16), primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), primary_key=True)
+    period: Mapped[int] = mapped_column(Integer, primary_key=True)  # una empresa puede salir y volver a entrar
+    name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    is_active_now: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_delisted: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sector: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    weight: Mapped[float | None] = mapped_column(Float, nullable=True)
+    raw: Mapped[dict] = mapped_column(JSON)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class MacroAnalysisResult(Base):
     """Resultados del análisis que no son series (p. ej. validación del puntaje de recesión contra NBER)."""
 

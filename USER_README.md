@@ -1171,6 +1171,28 @@ completa. Los eventos anteriores a oct-2025 no traen `id`; se les arma una clave
   las publicaciones clave y cuántas veces superó / quedó bajo el consenso). En la página: panel «Sorpresas» en el tablero y los
   próximos eventos de alta importancia con su consenso en el calendario del Research dashboard.
 
+### Mercado: amplitud, put/call, valoración, TGA diaria y entornos (fase 5)
+
+- **Miembros del S&P 500** (`macro.index_member`): composición histórica de EODHD (GSPC.INDX, 924 períodos; una empresa que sale
+  y vuelve tiene dos). Se actualiza cada lunes con la tarea «Macro: calendario de publicaciones» (1 consulta de fundamentales).
+  Antes de ~2012 la lista está incompleta (304 miembros en 2001, 404 en 2008).
+- **Amplitud** (`SP500_BREADTH`): % de miembros sobre su media de 200 y de 50 días, avances/declives y su línea acumulada,
+  nuevos máximos y mínimos de 52 semanas, con los miembros de cada fecha. Cobertura de precios < 80 % antes de dic-2017
+  (faltan las historias de 243 empresas que salieron del índice); la cobertura de cada día se guarda (`COVERAGE`).
+  Comprobado: 0,7 % sobre la media de 200 días el 20-nov-2008, 2,7 % el 23-mar-2020, 95 % en abr-2021.
+- **Put/call** (`PUT_CALL`): volumen y open interest de puts / calls de SPY y de los 11 sectores, de las cadenas diarias de
+  Yahoo (captura de las 15:45 NY: volumen parcial). Historia desde el 21-dic-2026. No es el total de Cboe.
+- **Valoración** (`SP500_VALUATION`, `GET /api/macro/valuation`): P/E forward y de 12 meses agregados (Σ capitalización / Σ
+  utilidades), rendimiento de utilidades, prima de riesgo contra el Tesoro y los TIPS a 10 años, revisiones de la utilidad
+  estimada del próximo año (30 y 90 días), recompras y dividendos. Una empresa por CIK (GOOG/GOOGL una vez). Es una foto de
+  las fichas de EODHD (bajadas en fechas distintas); la historia se arma con cada foto nueva.
+- **TGA diaria** (`TGA_DAILY`, fuente Tesoro de EE. UU., API pública sin clave): saldo de cierre diario desde oct-2005.
+  Comprobado: su promedio de 7 días corridos coincide al millón con la serie semanal de FRED en las 1.107 semanas. La liquidez
+  neta ahora resta la TGA del mismo miércoles (antes, el promedio semanal): cambió entre 0 y ~30 mil millones.
+- **Entornos** (`GET /api/macro/environments`, panel en el tablero): exceso mensual promedio sobre SPY de sectores, estilos,
+  bonos largos y oro el mes siguiente a cada régimen y a cada nivel de riesgo de recesión (punto en el tiempo, 1996–2026), con
+  número de meses, % de meses sobre SPY y estadístico t. La mayoría de las diferencias no son significativas (|t| < 2).
+
 **Punto en el tiempo.** Para una fecha solo entra lo publicado hasta ese día (con las revisiones conocidas entonces); las
 series de mercado se consideran publicadas el día hábil siguiente. Hay dos variantes: `strict` (solo vintages de ALFRED;
 solicitudes desde 2009, Filadelfia desde 2015) y `approx` (donde ALFRED no llega, usa el rezago típico de publicación con

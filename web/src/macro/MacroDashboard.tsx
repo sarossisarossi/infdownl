@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import LineChart, { Spark } from './LineChart'
-import { fmt, macroApi, type SurpriseRow, type Card, type Dashboard, type Liquidity, type RecessionRisk, type RegimeComp, type RegimeRow } from './macroApi'
+import { fmt, macroApi, type Environments, type Valuation, type SurpriseRow, type Card, type Dashboard, type Liquidity, type RecessionRisk, type RegimeComp, type RegimeRow } from './macroApi'
 
 const ARROW = { up: '▲', down: '▼', flat: '■' } as const
 const MODE_LABEL = { level: '', yoy: 'var. anual', chg: 'cambio' } as const
@@ -125,6 +125,70 @@ function RecessionPanel({ d, rr }: { d: Dashboard; rr: RecessionRisk | null }) {
   )
 }
 
+function ValuationPanel({ v }: { v: Valuation }) {
+  const x = v.valuation
+  const n = (k: string) => (x && typeof x[k] === 'number' ? (x[k] as number) : null)
+  const rows: [string, number | null, string][] = [
+    ['P/E forward', n('LEVEL'), 'veces'], ['P/E últimos 12 meses', n('TRAILING_PE'), 'veces'], ['Rendimiento de utilidades forward', n('EARNINGS_YIELD'), '%'],
+    ['Prima de riesgo vs Tesoro 10 años', n('ERP_NOMINAL'), 'pp'], ['Prima de riesgo vs TIPS 10 años', n('ERP_REAL'), 'pp'],
+    ['Revisión utilidad próximo año, 30 días', n('REVISION_30D'), '%'], ['Revisión utilidad próximo año, 90 días', n('REVISION_90D'), '%'],
+    ['Revisiones al alza (30 días)', n('REVISION_UP_SHARE'), '% del total'], ['Recompras 12 meses / capitalización', n('BUYBACK_YIELD'), '%'],
+    ['Dividendos', n('DIVIDEND_YIELD'), '%'],
+  ]
+  const b = v.breadth, p = v.put_call
+  return (
+    <div className="mc-panels">
+      <div className="mc-panel">
+        <h3>Valoración del S&P 500 <span className="muted" style={{ fontWeight: 400, fontSize: '.8rem' }}>fichas EODHD {x ? `${x._first_fetch} a ${x._asof}` : ''}</span></h3>
+        {!x ? <p className="muted">Sin datos.</p> : (
+          <table className="mc-table"><tbody>{rows.map(([l, val, u]) => <tr key={l}><td>{l}</td><td>{fmt(val)}</td><td style={{ textAlign: 'left' }}>{u}</td></tr>)}</tbody></table>
+        )}
+        {x && <p className="mc-note">{String(x._n)} empresas; {String(x._n_negative_or_missing_fpe)} sin P/E forward positivo quedan fuera del P/E. Es una foto: la historia se arma con cada foto nueva.</p>}
+      </div>
+      <div className="mc-panel">
+        <h3>Amplitud y posicionamiento</h3>
+        <table className="mc-table"><tbody>
+          <tr><td>% del S&P 500 sobre su media de 200 días</td><td>{fmt(b.LEVEL?.value, 1)}</td><td>{b.LEVEL?.date}</td></tr>
+          <tr><td>% sobre su media de 50 días</td><td>{fmt(b.PCT_ABOVE_50?.value, 1)}</td><td>{b.PCT_ABOVE_50?.date}</td></tr>
+          <tr><td>Avances − declives (día)</td><td>{fmt(b.AD_NET?.value, 0)}</td><td>{b.AD_NET?.date}</td></tr>
+          <tr><td>Nuevos máximos − mínimos de 52 semanas</td><td>{fmt(b.NET_HIGHS?.value, 0)}</td><td>{b.NET_HIGHS?.date}</td></tr>
+          <tr><td>Put/call SPY (volumen)</td><td>{fmt(p.LEVEL?.value)}</td><td>{p.LEVEL?.date}</td></tr>
+          <tr><td>Put/call SPY (open interest)</td><td>{fmt(p.SPY_OI?.value)}</td><td>{p.SPY_OI?.date}</td></tr>
+          <tr><td>Put/call 11 sectores (volumen)</td><td>{fmt(p.SECTORS_VOL?.value)}</td><td>{p.SECTORS_VOL?.date}</td></tr>
+        </tbody></table>
+        <p className="mc-note">{v.method}</p>
+      </div>
+    </div>
+  )
+}
+
+function EnvPanel({ e }: { e: Environments }) {
+  const [by, setBy] = useState<'regime' | 'recession'>('regime')
+  const rows = by === 'regime' ? e.by_regime : e.by_recession
+  const cols = rows.length ? Object.keys(rows[0].by) : []
+  const cell = (s: { n: number; mean?: number; hit?: number; t?: number | null }, k: string) => {
+    if (!s.n) return <td key={k} className="muted">—</td>
+    const strong = s.t != null && Math.abs(s.t) >= 2
+    return <td key={k} title={`${s.n} meses · ${fmt(s.hit, 0)} % de meses sobre SPY · t ${fmt(s.t ?? null, 1)}`} style={{ fontWeight: strong ? 700 : 400 }}>
+      {s.mean! >= 0 ? '+' : ''}{fmt(s.mean, 2)}<span className="muted" style={{ fontSize: '.7rem' }}> n{s.n}</span></td>
+  }
+  return (
+    <div className="mc-panel" style={{ marginBottom: '.8rem' }}>
+      <h3>Entornos: sectores y estilos el mes siguiente <span className="muted" style={{ fontWeight: 400, fontSize: '.8rem' }}>exceso mensual promedio sobre SPY, % · {e.first_month.slice(0, 7)} a {e.last_month.slice(0, 7)}</span></h3>
+      <div className="mc-seg" style={{ marginBottom: '.3rem' }}>
+        <button className={by === 'regime' ? 'active' : ''} onClick={() => setBy('regime')}>Por régimen</button>
+        <button className={by === 'recession' ? 'active' : ''} onClick={() => setBy('recession')}>Por riesgo de recesión</button>
+      </div>
+      <table className="mc-table">
+        <thead><tr><th>Activo</th>{cols.map((c) => <th key={c} style={by === 'regime' && c === e.current_regime ? { textDecoration: 'underline' } : undefined}>{c}</th>)}<th>Todos</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.code}><td>{r.name} <span className="muted">{r.code}</span></td>{cols.map((c) => cell(r.by[c], c))}{cell(r.all, 'all')}</tr>)}</tbody>
+      </table>
+      <p className="mc-note">Régimen actual: {e.current_regime ?? '—'}{e.current_ambiguous ? ' (ambiguo)' : ''} (subrayado). En negrita, |t| ≥ 2; el resto no se distingue del azar.
+        Meses por régimen: {Object.entries(e.regime_months).map(([k, v]) => `${k} ${v}`).join(', ')}. {e.method}</p>
+    </div>
+  )
+}
+
 function SurprisePanel({ rows }: { rows: SurpriseRow[] }) {
   const shown = rows.filter((r) => r.latest)
   if (!shown.length) return null
@@ -151,6 +215,8 @@ export default function MacroDashboard({ onOpen }: { onOpen: (code: string) => v
   const [rr, setRr] = useState<RecessionRisk | null>(null)
   const [liq, setLiq] = useState<Liquidity | null>(null)
   const [sur, setSur] = useState<SurpriseRow[]>([])
+  const [val, setVal] = useState<Valuation | null>(null)
+  const [env, setEnv] = useState<Environments | null>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     macroApi.dashboard().then(setD).catch((e) => setErr(String(e)))
@@ -158,6 +224,8 @@ export default function MacroDashboard({ onOpen }: { onOpen: (code: string) => v
     macroApi.recessionRisk().then(setRr).catch(() => undefined)
     macroApi.liquidity().then(setLiq).catch(() => undefined)
     macroApi.surprises(6).then((r) => setSur(r.surprises)).catch(() => undefined)
+    macroApi.valuation().then(setVal).catch(() => undefined)
+    macroApi.environments().then(setEnv).catch(() => undefined)
   }, [])
   if (err) return <p className="error">No se pudo cargar el tablero: {err}</p>
   if (!d) return <p className="muted">Cargando…</p>
@@ -173,6 +241,8 @@ export default function MacroDashboard({ onOpen }: { onOpen: (code: string) => v
       </div>
       {liq?.reading && <div className="mc-panel" style={{ marginBottom: '.8rem' }}><h3>Liquidez</h3><div>{liq.reading}</div><div className="mc-note">{liq.method}</div></div>}
       <SurprisePanel rows={sur} />
+      {val && <ValuationPanel v={val} />}
+      {env && <EnvPanel e={env} />}
       {d.sections.map((s) => (
         <section key={s.key} style={{ marginBottom: '1rem' }}>
           <h3 style={{ margin: '.6rem 0 .4rem' }}>{s.name}</h3>

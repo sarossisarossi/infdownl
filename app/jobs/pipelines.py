@@ -698,6 +698,16 @@ def macro_update(ctx: JobContext, codes: list[str] | None = None, category: str 
         if (calculate and not codes and not category) or only_calc:
             c = C.compute_all(db, log=ctx.log)
             a = A.compute_analysis(db, log=ctx.log)
+            from app.analysis import macro_breadth as B
+            b = B.compute(db, log=ctx.log)
+            from app.analysis import macro_options as MO
+            MO.compute(db, log=ctx.log)
+            from app.analysis import macro_valuation as MV
+            MV.compute(db, log=ctx.log)
+            from app.analysis import macro_environments as ME
+            ME.compute(db, log=ctx.log)
+            if b.get("error"):
+                ctx.log(f"amplitud: {b['error']}")
             if c["errors"] or a.get("error"):
                 raise RuntimeError(f"cálculos con error: {len(c['errors'])} (ver el log)")
         if ev_err:
