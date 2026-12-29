@@ -28,6 +28,16 @@ def side(last, bid, ask, last_trade_at, prev_trade_at: datetime | None) -> str:
     return MID
 
 
+def day_volume(rows: list[dict], day, tz) -> list[dict]:
+    """Volumen del día de cada contrato. Yahoo deja en `volume` el de la sesión anterior mientras un contrato no opera: se
+    cuenta solo si su último trade es de `day` (hora `tz`); si no, es 0. Devuelve copias; no modifica `rows`."""
+    out = []
+    for r in rows:
+        lt = r["last_trade_at"]
+        out.append({**r, "volume": (r["volume"] or 0) if (lt is not None and lt.astimezone(tz).date() == day) else 0})
+    return out
+
+
 def zone(t: str, strike: float, spot: float) -> list[str]:
     z = ["put" if t == "P" else "call"]
     if t == "P" and strike < 0.95 * spot:

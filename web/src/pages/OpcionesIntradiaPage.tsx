@@ -190,6 +190,12 @@ export function OpcionesIntradiaPage() {
       {error && <p className="error-text">{error}</p>}
       {avail && <p className="muted" style={{ margin: '0.3rem 0' }}>Pasadas de {sym} ese día: {avail.symbols[sym] ?? 0} ({avail.first}–{avail.last}).</p>}
       {!d && !error && day && <p className="muted">Cargando…</p>}
+      {d && d.stale_passes.length > 0 && (
+        <p className="muted" style={{ margin: '0.3rem 0' }}>
+          Pasadas sin operaciones del día todavía: {d.stale_passes.join(', ')}. Yahoo deja el volumen de la sesión anterior en los contratos que no han operado; aquí solo
+          cuenta el volumen de contratos con último trade de hoy.
+        </p>
+      )}
       {d && first && last && (
         <>
           <div className="kpis">

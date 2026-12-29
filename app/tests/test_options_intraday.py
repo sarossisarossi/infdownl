@@ -37,3 +37,14 @@ def test_flows_zones_and_only_positive_increments():
     assert z0["put"][I.BUY] == 20 and z0["put_low"][I.BUY] == 20 and "call" not in z0
     assert f["intervals"][1]["zones"] == {}
     assert f["per_strike"][("P", 90.0)]["vol"] == 20
+
+
+def test_day_volume_ignores_previous_session():
+    from datetime import date
+    from zoneinfo import ZoneInfo
+    ny = ZoneInfo("America/New_York")
+    today = datetime(2026, 12, 29, 15, 0, tzinfo=timezone.utc)
+    old = datetime(2026, 12, 28, 21, 0, tzinfo=timezone.utc)
+    rows = [row("C", 100.0, 7, 1.5, lt=today), row("P", 100.0, 9, 1.5, lt=old), row("P", 101.0, 4, 1.5, lt=None)]
+    out = I.day_volume(rows, date(2026, 12, 29), ny)
+    assert [r["volume"] for r in out] == [7, 0, 0] and rows[1]["volume"] == 9  # copia: no toca el original

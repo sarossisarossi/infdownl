@@ -1847,7 +1847,7 @@ export interface RadarJoint { day: string; compare: string | null; tail_from: st
 export interface IntraDays { days: { day: string; symbols: Record<string, number>; first: string; last: string }[]; symbols: string[]; names: Record<string, string> }
 export type IntraSides = { buy: number; sell: number; mid: number; unk: number }
 export interface IntraDay {
-  symbol: string; day: string; expiration: string; expirations: string[]
+  symbol: string; day: string; expiration: string; expirations: string[]; stale_passes: string[]
   captures: { t: string; hhmm: string; price: number | null; vol_call: number; vol_put: number; oi_call: number; oi_put: number; atm_iv: number | null }[]
   intervals: { hhmm: string; zones: Partial<Record<'put' | 'call' | 'put_low' | 'call_high', IntraSides>> }[]
   totals: Record<'put' | 'call' | 'put_low' | 'call_high', IntraSides>
