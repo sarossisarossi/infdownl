@@ -1082,7 +1082,21 @@ Moody's). La confianza del consumidor de la OCDE dejó de actualizarse en ene-20
   observaciones anteriores al primer vintage de ALFRED esa fecha es la del primer vintage, no la real: se marca.
 - **Backtests:** usar solo valores con `realtime_start` ≤ la fecha simulada; nunca `observation_latest`.
 
-**Tablas** (esquema `macro`): `source`, `indicator`, `observation`, `calculation`, `release`, `release_date`, `update_log`;
+**Actualización automática.** Dos tareas en Configuración (hora de Chile): `Macro (FRED)` todos los días a las 06:30 y
+`Macro: calendario de publicaciones` los lunes a las 06:50. Se pueden apagar, cambiar de hora y ejecutar a mano como las de EODHD;
+la ejecución es un job `macro_update`/`automation` con su historial. Si la app estuvo apagada, se recuperan al arrancar.
+La actualización solo baja una serie si FRED la modificó después de la última descarga buena (≈1 llamada por serie sin
+cambios y 2–3 si cambió); las series de mercado diarias piden solo las últimas semanas. No usa cuota de EODHD.
+
+**Calendario** (`GET /api/macro/calendar`): fechas de publicación de FRED (IPC, empleo, PCE, PIB, ventas minoristas,
+solicitudes de desempleo, JOLTS, etc.) y reuniones del FOMC (página oficial de la Fed, con su marca de proyecciones).
+FRED anuncia solo unas semanas hacia adelante: si una publicación no tiene fecha futura, queda «aún no publicada» y
+no se estima. No hay consenso de analistas (sin fuente gratuita fiable): no se muestra ni se inventa.
+
+**Datos atrasados** (`GET /api/macro/health`): series sin datos, con el último intento con error o más atrasadas de lo
+esperable para su frecuencia (el límite suma el largo del período y el rezago normal de publicación).
+
+**Tablas** (esquema `macro`): `source`, `indicator`, `observation`, `calculation`, `release`, `release_date`, `calendar_event`, `update_log`;
 vistas `observation_latest` y `observation_first`.
 
 **Actualizar.** `POST /api/macro/update` (todo, o `{"category": "labor"}`), `POST /api/macro/update/{code}`; corre como

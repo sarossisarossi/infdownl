@@ -36,7 +36,7 @@ def list_tasks(db: Session = Depends(get_db)) -> dict:
             "tasks": [_out(db, rows[i]) for i in A.TASKS if i in rows]}
 
 
-SUMMARY_MARKS = ("consultas =", "fin:", "ERROR", "trimestre nuevo", "por actualizar", "series de Monedas", "no hay sesiones", "falló")
+SUMMARY_MARKS = ("calendario FRED", "FOMC", "consultas =", "fin:", "ERROR", "trimestre nuevo", "por actualizar", "series de Monedas", "no hay sesiones", "falló")
 
 
 @router.get("/runs")
@@ -106,6 +106,10 @@ def preview(task: str, db: Session = Depends(get_db)) -> dict:
     if task == "mercado":
         n = len(A.mercado_pairs(db))
         return {"series": n, "calls": n}
+    if task == "macro":
+        from app.ingest.macro_catalog import CATALOG
+        n = sum(1 for e in CATALOG if e.source != "eodhd")
+        return {"series": n, "calls": 0, "note": "FRED (gratis, 1–3 llamadas por serie que cambió); no usa cuota de EODHD"}
     return {"calls": None}
 
 

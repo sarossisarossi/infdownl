@@ -1,11 +1,12 @@
 """Descargas automáticas de EODHD, configurables desde la web (enlace «Configuración», arriba a la derecha).
 
-Tres tareas (tabla `automation_task`), todas en hora de Chile (America/Santiago):
+Tareas (tabla `automation_task`), todas en hora de Chile (America/Santiago):
 
 - bulk:         descarga bulk por día de US y SN (precios, dividendos y splits) de las últimas sesiones ya cerradas;
                 salta lo ya descargado y usa el calendario de feriados de cada bolsa. Así recupera de paso un día
                 perdido (app apagada, error de EODHD) sin repetir nada.
 - mercado:      Monedas e índices (las series fijas más todo FOREX/INDX que ya se haya bajado).
+- macro:        indicadores macro de FRED (módulo Macro); macro_calendar: fechas de publicación y FOMC (semanal).
 - fund_updates: Estados nuevos (fundamentales): vuelve a bajar las fichas de empresas que reportaron y aún no traen el
                 trimestre (jueves por omisión).
 
@@ -34,6 +35,11 @@ TASKS = {
                      "de feriados de cada bolsa y recupera hasta las últimas N sesiones si alguna quedó pendiente."},
     "mercado": {"name": "Monedas e índices", "days": "*", "hour": 5, "minute": 45, "params": {},
                 "help": "Vuelve a bajar las series fijas de Monedas e índices y todo FOREX/INDX que ya esté en la base."},
+    "macro": {"name": "Macro (FRED)", "days": "*", "hour": 6, "minute": 30, "params": {},
+              "help": "Actualiza los indicadores del módulo Macro: baja de FRED solo lo que cambió desde la última descarga buena "
+                      "(valores nuevos y revisiones). No gasta cuota de EODHD."},
+    "macro_calendar": {"name": "Macro: calendario de publicaciones", "days": "mon", "hour": 6, "minute": 50, "params": {},
+                       "help": "Trae las fechas de publicación (FRED) y las reuniones del FOMC (Fed) para el calendario de Macro."},
     "fund_updates": {"name": "Estados nuevos (fundamentales)", "days": "thu", "hour": 5, "minute": 45,
                      "params": {"days": 7, "situations": ["por_bajar", "falta"]},
                      "help": "Busca las empresas de US y SN que reportaron en los últimos días y actualiza las fichas "
@@ -122,6 +128,14 @@ def run_task(ctx, task: str) -> None:
             pairs = mercado_pairs(db)
             ctx.log(f"{len(pairs)} series de Monedas e índices")
             P.eodhd_eod(ctx, items=[list(x) for x in pairs])
+        elif task == "macro":
+            P.macro_update(ctx)
+        elif task == "macro_calendar":
+            from app.ingest import macro_calendar as C
+
+            r = C.refresh(db, log=ctx.log)
+            if r.get("fomc_error"):
+                failed.append("FOMC")
         elif task == "fund_updates":
             from app.ingest import eodhd_fund as F
             from app.store import fund_updates as U

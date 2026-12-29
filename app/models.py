@@ -953,6 +953,21 @@ class MacroReleaseDate(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class MacroCalendarEvent(Base):
+    """Eventos del calendario que no vienen de FRED (reuniones del FOMC, de la página oficial de la Fed)."""
+
+    __tablename__ = "calendar_event"
+    __table_args__ = {"schema": "macro"}
+
+    date: Mapped[date] = mapped_column(Date, primary_key=True)  # día de la decisión
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    note: Mapped[str | None] = mapped_column(String(256), nullable=True)  # p. ej. «con proyecciones»
+    source_url: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class MacroIndicator(Base):
     """Metadatos de un indicador. Las fuentes eodhd no se copian: sus valores se leen de eodhd.eod_price."""
 

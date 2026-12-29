@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from psycopg2.extras import execute_values
 from sqlalchemy import func, select, text
@@ -29,6 +30,7 @@ from app.ingest.macro_catalog import CATALOG, Entry
 from app.models import MacroIndicator, MacroObservation, MacroRelease, MacroUpdateLog
 
 OPEN = date(9999, 12, 31)
+NY = ZoneInfo("America/New_York")
 NONE_LOOKBACK = timedelta(days=21)
 
 
@@ -209,6 +211,9 @@ def update_indicator(db: Session, client: F.FredClient, ind: MacroIndicator, *, 
             rows, bad = F.parse_obs(raw)
             for r in rows:
                 r["realtime_end"] = OPEN
+            ny = datetime.now(NY)
+            if ny.time() < time(16, 30):  # sesión de hoy sin cerrar: el valor sería provisorio
+                rows = [r for r in rows if r["observation_date"] < ny.date()]
             if has:  # solo las últimas semanas: el cierre de mercado no se revisa
                 last = db.scalar(select(func.max(MacroObservation.observation_date)).where(MacroObservation.indicator_id == ind.id))
                 rows = [r for r in rows if r["observation_date"] >= last - NONE_LOOKBACK]
@@ -313,3 +318,40 @@ def run(db: Session, *, codes: list[str] | None = None, category: str | None = N
     log(f"fin: {tot['ok']} ok, {tot['skipped']} sin cambios, {tot['error']} con error · fechas nuevas {tot['new']}, "
         f"revisadas {tot['revised']}, filas fallidas {tot['failed']}, conflictos {tot['conflict']} · {tot['calls']} llamadas a FRED")
     return tot
+
+
+# ---- datos faltantes ---------------------------------------------------------------------------------------------------
+# Atraso máximo esperado (días) entre la fecha de la última observación y hoy, según la frecuencia de la serie.
+# La fecha de una observación es el inicio de su período (un mes, un trimestre), y su publicación llega semanas después:
+# el límite suma el largo del período y el rezago normal de publicación.
+STALE_DAYS = {"D": 10, "W": 21, "BW": 40, "M": 100, "Q": 230, "SA": 400, "A": 500}
+STALE_OVERRIDE = {"FOREIGN_HOLDINGS": 300}  # Treasury Bulletin: rezago de ~3 meses
+
+
+def health(db: Session, today: date | None = None) -> list[dict]:
+    """Series atrasadas, con error o sin datos: lo que hay que mirar primero. Las de EODHD se leen de eodhd.eod_price."""
+    today = today or date.today()
+    out = []
+    for ind in db.scalars(select(MacroIndicator).where(MacroIndicator.active.is_(True)).order_by(MacroIndicator.category, MacroIndicator.code)):
+        if ind.source == "eodhd":
+            ex, _, code = ind.source_series_id.partition(":")
+            last = db.execute(text("SELECT max(date) FROM eodhd.eod_price WHERE exchange_code = :e AND code = :c"), {"e": ex, "c": code}).scalar()
+            freq = "D"
+        else:
+            last = db.scalar(select(func.max(MacroObservation.observation_date)).where(
+                MacroObservation.indicator_id == ind.id, MacroObservation.value.is_not(None)))
+            freq = ind.frequency_short or ("D" if ind.source == "yahoo" else None)
+        limit = STALE_OVERRIDE.get(ind.code) or STALE_DAYS.get(freq or "", 100)
+        age = (today - last).days if last else None
+        problems = []
+        if last is None:
+            problems.append("sin datos")
+        elif age > limit:
+            problems.append(f"atrasada: último dato {last:%Y-%m-%d} ({age} días; lo esperable es hasta {limit})")
+        if ind.last_error:
+            problems.append(f"último intento con error: {ind.last_error[:120]}")
+        if problems:
+            out.append({"code": ind.code, "name": ind.name, "source": ind.source, "frequency": freq, "last_observation": last,
+                        "age_days": age, "problems": problems, "note": ind.note})
+    return out
+
